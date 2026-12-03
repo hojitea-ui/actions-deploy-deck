@@ -1,0 +1,1067 @@
+<!doctype html>
+<html lang="ko" data-mode="reader">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">
+<title>자동 배포와 되돌리기</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap">
+<style id="deckcss">
+/* VOICE work: 조별 학습 발표 자료, 강의실 화면에 띄우는 덱
+   IDEA GitHub 화면 모형: PR, 실행 로그, 상태 체크, Revert 버튼을 직접 눌러 본다
+   COLOUR 흰 바탕 #FBFBF9, 먹색 #15181F, 파랑(작업 브랜치)·주황(main)·초록(서비스) + 게이트 노랑
+   TYPE 한글은 전부 Noto Sans KR, 영문 코드 줄만 JetBrains Mono
+   LAYOUT 1280x720 캔버스를 화면에 맞춰 축소·확대, 노트·발표자 보기는 캔버스 밖 */
+:root{color-scheme:light;--bg:#FBFBF9;--ink:#15181F;--sub:#4A5160;--line:#D9DCE2;--panel:#F0F1F4;--dark:#15181F;--dev:#4357C9;--stg:#C9561A;--prd:#11784F;--gate:#F4C430;--bad:#B9302A;--good:#11784F;--kr:'Noto Sans KR',sans-serif;--mono:'JetBrains Mono',Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:#23262E;color:var(--ink);font-family:var(--kr);word-break:keep-all;overflow:hidden}
+button{font-family:var(--kr);word-break:keep-all}
+p,li,h1,h2,h3,td,th,span,div{word-break:keep-all}
+#app{height:100%;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto}
+#stage{position:relative;overflow:hidden;grid-column:1;grid-row:1}
+#canvas{position:absolute;left:50%;top:50%;width:1280px;height:720px;transform:translate(-50%,-50%) scale(var(--s,1));box-shadow:0 10px 40px rgba(0,0,0,.35);background:var(--bg)}
+#bar{position:absolute;left:0;top:0;height:5px;background:var(--gate);z-index:5;transition:width .3s}
+.slide{position:absolute;inset:0;background:var(--bg);padding:50px 72px 66px;display:none;flex-direction:column;overflow:hidden}
+.slide.on{display:flex;animation:in .35s ease both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.slide.dark{background:var(--dark);color:#EEF0F4}
+.notes{display:none}
+.foot{position:absolute;left:72px;right:72px;bottom:22px;display:flex;justify-content:space-between;font-size:14px;color:#8A90A0}
+.dark .foot{color:#7B8194}
+h1{font-size:58px;font-weight:900;line-height:1.22;margin:0}
+h2{font-size:36px;font-weight:800;line-height:1.28;margin:0 0 8px}
+h3{font-size:24px;font-weight:800;line-height:1.35;margin:0 0 8px}
+p{margin:0}
+.lead{font-size:21px;line-height:1.55;color:var(--sub);margin:0 0 22px}
+.dark .lead{color:#B9BFCC}
+.kick{font-size:17px;font-weight:700;color:var(--stg);margin-bottom:10px}
+.dark .kick{color:var(--gate)}
+code,.code{font-family:var(--mono);font-size:.86em;background:#E9EBF0;padding:1px 6px;border-radius:5px;word-break:normal;overflow-wrap:anywhere}
+.dark code{background:#2C313C;color:#F1F2F5}
+pre.cmd{font-family:var(--mono);font-size:15px;line-height:1.65;background:#15181F;color:#E4E7EE;padding:16px 20px;border-radius:10px;margin:0;white-space:pre;overflow:hidden}
+pre.cmd .c{color:#7F889A}
+.row{display:flex;gap:24px}
+.col{display:flex;flex-direction:column;gap:14px;flex:1}
+.grow{flex:1}
+.card{background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:18px 20px}
+.card p{font-size:19px;line-height:1.5;color:var(--sub)}
+.card h3{font-size:22px}
+.call{border-left:5px solid var(--gate);background:#FFF8E1;padding:12px 16px;border-radius:0 10px 10px 0;font-size:18px;line-height:1.5}
+.call.red{border-color:var(--bad);background:#FBEDEC}
+.call.green{border-color:var(--good);background:#EAF5F0}
+.btn{font-size:16px;font-weight:700;padding:8px 16px;border-radius:9px;border:1.5px solid var(--ink);background:var(--ink);color:#fff;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.ghost:hover{border-color:var(--ink)}
+.dark .btn.ghost{color:#EEF0F4;border-color:#4A5060}
+.btn:focus-visible,.opt:focus-visible,.chip:focus-visible{outline:3px solid var(--gate);outline-offset:2px}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{font-size:16px;font-weight:700;padding:8px 16px;border:0;background:#fff;cursor:pointer;color:var(--ink)}
+.seg button+button{border-left:1.5px solid var(--line)}
+.seg button.on{background:var(--ink);color:#fff}
+.dev{--c:var(--dev)}.stg{--c:var(--stg)}.prd{--c:var(--prd)}
+.envtag{display:inline-block;font-size:15px;font-weight:800;color:#fff;background:var(--c);padding:3px 10px;border-radius:6px}
+/* 표지 */
+.cover-flow{display:flex;align-items:center;gap:0;margin-top:46px}
+.cf-node{border-radius:14px;padding:16px 20px;background:#1F232C;border:2px solid var(--c);width:250px;animation:pop .5s ease both}
+.cf-node b{display:block;font-size:24px;color:#fff}
+.cf-node span{font-size:16px;color:#AEB4C2}
+.cf-gate{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;animation:pop .5s ease both}
+.cf-gate i{font-style:normal;font-size:15px;font-weight:700;color:#15181F;background:var(--gate);padding:4px 10px;border-radius:999px}
+.cf-gate s{display:block;width:100%;height:3px;background:linear-gradient(90deg,#3A3F4B,var(--gate),#3A3F4B);text-decoration:none}
+@keyframes pop{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.byline{margin-top:auto;font-size:20px;color:#B9BFCC;outline:none;border-bottom:1px dashed #4A5060;align-self:flex-start;padding-bottom:4px}
+/* 문제 제기 데모 */
+.demo{background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.lane{display:flex;align-items:center;gap:10px;min-height:150px}
+.box{border:2px solid var(--c,#9AA1B0);border-radius:12px;padding:12px 14px;flex:1;background:#fff;transition:opacity .3s}
+.box b{display:block;font-size:19px}
+.box span{font-size:15px;color:var(--sub)}
+.arrow{font-size:26px;color:#9AA1B0;flex:none}
+.bug{font-size:15px;font-weight:700;padding:4px 10px;border-radius:999px;display:inline-block;margin-top:8px}
+.bug.bad{background:#FBEDEC;color:var(--bad)}
+.bug.ok{background:#EAF5F0;color:var(--good)}
+/* 환경 표 */
+table.env{width:100%;border-collapse:collapse;font-size:19px}
+table.env th,table.env td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.45}
+table.env th:first-child,table.env td:first-child{width:150px;color:var(--sub);font-weight:700;font-size:17px}
+table.env thead th{cursor:pointer;border-bottom:3px solid var(--c,var(--line))}
+table.env thead th .envtag{font-size:18px}
+table.env td,table.env th{transition:opacity .25s,background .25s}
+table.env.f td.dim,table.env.f th.dim{opacity:.28}
+table.env.f td.hl{background:#FFF8E1}
+/* 퀴즈 */
+.quiz{display:flex;flex-direction:column;gap:14px;flex:1}
+.qhead{display:flex;align-items:center;gap:10px}
+.qtag{font-size:16px;font-weight:800;padding:5px 12px;border-radius:999px;background:var(--gate);color:#15181F}
+.qtag.custom{background:#E3E7FB;color:#2B3A8F}
+.tleft{font-size:18px;font-weight:800;color:var(--stg);min-width:70px}
+.qq{font-size:29px;font-weight:800;line-height:1.38;margin:2px 0 4px}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.opts.one{grid-template-columns:1fr}
+.opt{display:flex;gap:14px;align-items:flex-start;text-align:left;font-size:20px;line-height:1.45;padding:15px 18px;border:2px solid var(--line);border-radius:12px;background:#fff;cursor:pointer;color:var(--ink);transition:border-color .2s,background .2s,opacity .2s}
+.opt:hover{border-color:#9AA1B0}
+.opt>b{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--panel);font-size:17px}
+.opt.right{border-color:var(--good);background:#EAF5F0}.opt.right>b{background:var(--good);color:#fff}
+.opt.wrong{border-color:var(--bad);background:#FBEDEC}.opt.wrong>b{background:var(--bad);color:#fff}
+.opt.dim{opacity:.45}
+.opt code{font-size:15px;display:inline-block;background:#15181F;color:#E4E7EE;padding:8px 10px;line-height:1.5}
+.ex{font-size:19px;line-height:1.55;padding:12px 16px;border-left:5px solid var(--good);background:#EAF5F0;border-radius:0 10px 10px 0}
+.award{display:flex;gap:8px;align-items:center;font-size:16px;flex-wrap:wrap;color:var(--sub)}
+.chip{font-size:16px;font-weight:700;padding:6px 14px;border-radius:999px;border:1.5px solid var(--line);background:#fff;cursor:pointer;color:var(--ink)}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.timeup{animation:blink 1s ease 2}
+@keyframes blink{50%{background:var(--gate)}}
+/* 순서 퀴즈 */
+.olist{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.oitem{display:flex;gap:14px;align-items:center;text-align:left;font-size:20px;line-height:1.4;padding:14px 16px;border:2px solid var(--line);border-radius:12px;background:#fff;cursor:pointer;color:var(--ink)}
+.oitem>b{flex:none;width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--panel);font-size:18px;color:#9AA1B0}
+.oitem.set>b{background:var(--ink);color:#fff}
+.oitem.right{border-color:var(--good);background:#EAF5F0}
+.oitem.wrong{border-color:var(--bad);background:#FBEDEC}
+.oitem small{display:block;font-size:15px;color:var(--good);font-weight:700}
+.oitem.wrong small{color:var(--bad)}
+/* 분류 퀴즈 */
+.pool{display:flex;flex-wrap:wrap;gap:10px;min-height:56px;padding:12px;border:2px dashed var(--line);border-radius:12px;cursor:pointer}
+.bins{display:grid;grid-template-columns:1fr 1fr;gap:14px;flex:1}
+.bin{border:2px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;cursor:pointer;background:#fff}
+.bin h3{font-size:19px;margin:0}
+.bin .inner{display:flex;flex-wrap:wrap;gap:10px}
+.bin.target,.pool.target{border-color:var(--dev);background:#F1F3FD}
+.sitem{font-size:17px;font-weight:500;padding:8px 14px;border-radius:10px;border:1.5px solid #B9BFCC;background:#fff;cursor:pointer;color:var(--ink);text-align:left}
+.sitem.sel{border-color:var(--dev);box-shadow:0 0 0 3px #C9D0F6}
+.sitem.right{border-color:var(--good);background:#EAF5F0}
+.sitem.wrong{border-color:var(--bad);background:#FBEDEC}
+/* 파이프라인 */
+.pipe{display:flex;flex-direction:column;gap:14px}
+.prow{display:flex;align-items:stretch;gap:8px}
+.plabel{width:118px;flex:none;font-size:15px;font-weight:700;color:var(--sub);display:flex;align-items:center}
+.pn{flex:1;border:2px solid #C5CAD4;border-radius:12px;padding:16px 12px 14px;background:#fff;transition:all .3s;position:relative}
+.pn b{display:block;font-size:17px;line-height:1.3}
+.pn span{font-size:14px;color:var(--sub)}
+.pn.gate{background:#FFF6D6;border-color:#E2B21F}
+.pn.gate::before{content:'';position:absolute;left:-2px;right:-2px;top:-2px;height:7px;border-radius:12px 12px 0 0;background:repeating-linear-gradient(135deg,#15181F 0 8px,var(--gate) 8px 16px)}
+.pn.on{border-color:var(--dev);box-shadow:0 0 0 4px #C9D0F6;transform:translateY(-3px)}
+.pn.done{border-color:var(--good);background:#EAF5F0}
+.pn.fail{border-color:var(--bad);background:#FBEDEC;box-shadow:0 0 0 4px #F3C9C6}
+.pa{align-self:center;color:#9AA1B0;font-size:20px;flex:none}
+.plog{font-size:17px;line-height:1.6;background:#15181F;color:#E4E7EE;border-radius:12px;padding:12px 16px;height:200px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.plog .x{color:#FF8A80}.plog .o{color:#8BE0B4}
+.tog{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:500;cursor:pointer;user-select:none}
+.tog input{width:20px;height:20px;accent-color:var(--bad)}
+/* 배너 모형 */
+.browser{border:1.5px solid #C5CAD4;border-radius:12px;overflow:hidden;background:#fff;display:flex;flex-direction:column}
+.bchrome{display:flex;align-items:center;gap:8px;padding:9px 12px;background:#EDEFF3;border-bottom:1px solid #D9DCE2}
+.bchrome i{width:11px;height:11px;border-radius:50%;background:#C5CAD4;display:block}
+.burl{flex:1;font-family:var(--mono);font-size:14px;background:#fff;border-radius:6px;padding:4px 10px;color:var(--sub);overflow:hidden;white-space:nowrap}
+.banner{background:var(--gate);color:#15181F;font-weight:800;font-size:17px;padding:8px 14px;text-align:center}
+.appbody{display:flex;gap:14px;padding:16px;min-height:240px;background:#FAFAFB}
+.appmain{flex:1;display:flex;flex-direction:column;gap:10px}
+.appmain h3{font-size:21px;margin:0}
+.fake{height:16px;border-radius:6px;background:#E4E7EC}
+.avatar{display:flex;gap:10px}
+.avatar div{width:64px;height:64px;border-radius:14px;background:#E4E7EC}
+.turn{width:220px;flex:none;border:1.5px dashed #9AA1B0;border-radius:10px;padding:10px 12px;font-size:15px;color:var(--sub);background:#fff}
+.turn b{display:block;font-size:16px;color:var(--ink);margin-bottom:4px}
+/* 명령 주석 */
+.flag{font-family:var(--mono);font-size:inherit;line-height:1.4;color:#FFD86B;background:transparent;border:0;border-bottom:1.5px dashed #FFD86B;padding:0;cursor:pointer}
+.flag.on{background:#FFD86B;color:#15181F}
+.fexp{min-height:150px}
+/* 승인 모형 */
+.gh{border:1.5px solid #C5CAD4;border-radius:12px;background:#fff;overflow:hidden}
+.ghhead{padding:12px 16px;border-bottom:1px solid #E1E4E8;font-size:17px}
+.ghhead b{font-size:18px}
+.ghjobs{display:flex;gap:10px;padding:14px 16px;align-items:center}
+.job{border:1.5px solid #D0D7DE;border-radius:8px;padding:8px 12px;font-size:16px;display:flex;align-items:center;gap:8px}
+.dot{width:14px;height:14px;border-radius:50%;background:#9AA1B0;display:inline-block}
+.dot.g{background:var(--good)}.dot.y{background:#D4A017}.dot.r{background:var(--bad)}
+.ghwait{margin:0 16px 14px;border:1.5px solid #D4A017;background:#FFF8E1;border-radius:8px;padding:12px;font-size:16px;display:flex;align-items:center;gap:12px}
+.ghrules{margin:0 16px 16px;border:1.5px solid #D0D7DE;border-radius:8px;padding:12px;font-size:16px;display:flex;align-items:center;gap:12px;color:var(--sub)}
+.ghbtn{font-size:15px;font-weight:700;padding:7px 12px;border-radius:7px;border:1.5px solid #1F883D;background:#1F883D;color:#fff;cursor:pointer}
+.ghbtn.gray{background:#F6F8FA;color:#24292F;border-color:#D0D7DE}
+.ghdlg{margin:0 16px 14px;border:1.5px solid #D0D7DE;border-radius:8px;padding:12px;font-size:16px;display:flex;flex-direction:column;gap:10px;background:#F6F8FA}
+/* 목록 링크 표 */
+table.road{width:100%;border-collapse:collapse;font-size:18px}
+table.road th{text-align:left;font-size:15px;color:var(--sub);padding:8px 12px;border-bottom:2px solid var(--ink)}
+table.road td{padding:11px 12px;border-bottom:1px solid var(--line);line-height:1.4;vertical-align:top}
+table.road tbody tr{cursor:pointer;transition:background .2s}
+table.road tbody tr:hover{background:#FFF8E1}
+table.road td:first-child{font-size:22px;font-weight:900;width:56px}
+table.road tr.sep td{border-bottom:2px solid var(--ink)}
+/* 체크리스트 */
+.chk{display:flex;gap:12px;align-items:flex-start;text-align:left;font-size:19px;line-height:1.45;padding:13px 16px;border:2px solid var(--line);border-radius:12px;background:#fff;cursor:pointer;color:var(--ink)}
+.chk>b{flex:none;width:28px;height:28px;border-radius:7px;border:2px solid #9AA1B0;display:grid;place-items:center;font-size:17px;color:transparent}
+.chk.on{border-color:var(--good);background:#EAF5F0}
+.chk.on>b{background:var(--good);border-color:var(--good);color:#fff}
+.ver{font-family:var(--mono);font-size:16px;background:#15181F;color:#E4E7EE;border-radius:10px;padding:12px 14px}
+.ver .chg{color:#8BE0B4;font-weight:600}
+.ver .ko{font-family:var(--kr);font-size:15px;color:#FFD86B;margin-left:10px}
+.verlabel{font-size:15px;font-weight:700;margin-bottom:6px}
+/* OX */
+.oxrow{display:flex;gap:14px;align-items:center;padding:6px 14px;border:1.5px solid var(--line);border-radius:12px;background:#fff}
+.oxrow p{flex:1;font-size:18px;line-height:1.4}
+.oxrow .why{display:block;font-size:15px;color:var(--sub);margin-top:1px}
+.oxb{width:46px;height:40px;font-size:22px;font-weight:900;border-radius:10px;border:2px solid var(--line);background:#fff;cursor:pointer;color:var(--ink);font-family:var(--kr)}
+.oxrow.right{border-color:var(--good);background:#EAF5F0}
+.oxrow.wrong{border-color:var(--bad);background:#FBEDEC}
+.oxrow.done .oxb.pick{background:var(--ink);color:#fff;border-color:var(--ink)}
+/* 점수 막대 */
+.score-row{display:grid;grid-template-columns:90px minmax(0,1fr) 44px;gap:12px;align-items:center;font-size:19px;font-weight:700}
+.score-track{height:26px;background:#2C313C;border-radius:6px;overflow:hidden}
+.score-fill{height:100%;background:var(--gate);border-radius:6px;transition:width .4s}
+/* 캔버스 밖: 툴바, 노트, 발표자 보기, 오버레이 */
+#tools{grid-row:3;grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px max(16px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));background:#15181F;color:#E4E7EE}
+#tools button{font-size:14px;font-weight:700;padding:7px 12px;border-radius:8px;border:1px solid #3A3F4B;background:#1F232C;color:#E4E7EE;cursor:pointer}
+#tools button:hover{border-color:#8A90A0}
+#tools button.on{background:var(--gate);color:#15181F;border-color:var(--gate)}
+#count{font-size:15px;font-weight:700;min-width:70px;text-align:center;font-variant-numeric:tabular-nums}
+#tools .sp{flex:1}
+#tools .hint{font-size:13px;color:#8A90A0}
+#notes{grid-row:2;grid-column:1;display:none;max-height:30vh;overflow:auto;background:#1B1E25;color:#E4E7EE;padding:14px max(16px,5vw);font-size:18px;line-height:1.7;border-top:1px solid #3A3F4B;white-space:pre-line}
+body.shownotes #notes{display:block}
+#side{display:none}
+body.pres #app{grid-template-columns:minmax(0,1fr) 400px}
+body.pres #side{display:flex;flex-direction:column;gap:12px;grid-row:1/3;grid-column:2;background:#1B1E25;color:#E4E7EE;padding:16px 18px;overflow:auto;border-left:1px solid #3A3F4B}
+body.pres #notes{display:none}
+#side .clock{display:flex;align-items:center;gap:10px;font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}
+#side .clock button{font-size:13px;padding:5px 10px;border-radius:7px;border:1px solid #3A3F4B;background:#1F232C;color:#E4E7EE;cursor:pointer}
+#side .lbl{font-size:13px;color:#8A90A0;font-weight:700}
+#side .now{font-size:17px;font-weight:700}
+#side .snotes{font-size:18px;line-height:1.7;white-space:pre-line;flex:1;overflow:auto;min-height:120px}
+#nextPrev{flex:none;width:100%;aspect-ratio:16/9;position:relative;overflow:hidden;border-radius:8px;background:#2A2E37;border:1px solid #3A3F4B}
+#nextCanvas{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;pointer-events:none}
+#nextCanvas .slide{display:flex;animation:none}
+body.popup #bPres{display:none}
+#side .next{font-size:15px;color:#B9BFCC;border-top:1px solid #3A3F4B;padding-top:10px}
+@media(max-width:900px){body.pres #app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto}body.pres #side{grid-row:2;grid-column:1;max-height:34vh}#tools .hint{display:none}}
+.ov{position:fixed;inset:0;background:rgba(15,17,22,.82);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.ovbox{background:#FBFBF9;border-radius:16px;padding:22px 24px;width:min(760px,100%);max-height:88vh;overflow:auto;color:var(--ink)}
+.ovbox h2{font-size:26px}
+.ovlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.ovlist button{text-align:left;font-size:15px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:#fff;cursor:pointer;line-height:1.4;color:var(--ink)}
+.ovlist button.cur{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
+.ovlist button.q{background:#FFF8E1}
+.ovlist b{display:block;font-size:13px;color:var(--sub)}
+.sbrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.sbrow input{font-family:var(--kr);font-size:17px;padding:6px 10px;border:1.5px solid var(--line);border-radius:8px;width:100%}
+.sbrow .pts{font-size:22px;font-weight:900;min-width:40px;text-align:right;font-variant-numeric:tabular-nums}
+.small{font-size:14px;color:var(--sub);line-height:1.5}
+html[data-mode=reader] #bPres,html[data-mode=reader] #bScore,html[data-mode=reader] #bAud,html[data-mode=reader] #bSync,html[data-mode=reader] #syncBadge,html[data-mode=reader] .tbtn,html[data-mode=reader] .tleft,html[data-mode=reader] .award,html[data-mode=reader] #openScore,html[data-mode=reader] #finalScore{display:none!important}
+html[data-mode=reader] #notes{max-height:34vh;background:var(--panel);color:var(--ink);border-top:1px solid var(--line)}
+html[data-mode=reader] body{background:var(--bg);transition:background-color .2s}
+html[data-mode=reader] #canvas{box-shadow:none}
+html[data-mode=reader] #tools{background:var(--bg);color:var(--ink);border-top:1px solid var(--line);padding:5px 10px}
+html[data-mode=reader] #tools button{background:#fff;color:var(--ink);border-color:var(--line);padding:5px 11px}
+html[data-mode=reader] #tools button:hover{border-color:var(--sub)}
+html[data-mode=reader] #tools .hint{color:var(--sub)}
+body.aud #tools,body.aud #notes,body.aud #side{display:none!important}
+body.aud #app{grid-template-columns:minmax(0,1fr)!important}
+#syncBadge{font-size:13px;font-weight:700;color:#8BE0B4}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#15181F;color:#E4E7EE;font-size:15px;padding:10px 16px;border-radius:10px;z-index:60;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.steps{margin:12px 0 0;padding-left:22px;font-size:16px;line-height:1.7}
+.steps li{margin-bottom:6px}
+.kbd{font-family:var(--mono);font-size:13px;background:#E9EBF0;border-radius:5px;padding:1px 7px}
+.syncstat{margin-top:14px;padding:10px 14px;border-radius:10px;font-size:15px;font-weight:700}
+.kr{font-family:var(--kr)!important}
+pre.cmd .kr{color:#FFD86B}
+pre.cmd .add{background:#1E3B2C;color:#8BE0B4;display:inline-block;width:100%}
+.lbl2{font-size:15px;font-weight:700;color:var(--sub);margin-bottom:6px}
+/* 흐름 스테퍼 */
+.fsteps{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.fsb{font-size:16px;font-weight:700;padding:8px 14px;border-radius:9px;border:1.5px solid var(--line);background:#fff;cursor:pointer;color:var(--ink)}
+.fsb.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.locs{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.loc{border:2px solid var(--line);border-radius:12px;padding:14px;background:#fff;min-height:112px;display:flex;flex-direction:column;gap:4px;transition:border-color .3s,box-shadow .3s,background .3s}
+.loc b{font-size:19px}
+.loc span{font-size:15px;color:var(--sub)}
+.loc .pill{margin-top:auto;align-self:flex-start;font-size:14px;font-weight:800;padding:3px 10px;border-radius:999px;background:var(--dev);color:#fff;visibility:hidden}
+.loc.has{border-color:var(--dev);box-shadow:0 0 0 4px #C9D0F6;background:#F5F6FE}
+.loc.has .pill{visibility:visible}
+.loc.usr.has{border-color:var(--bad);box-shadow:0 0 0 4px #F3C9C6;background:#FDF4F3}
+.loc.usr .pill{background:var(--bad)}
+/* PR 모형 */
+.prst{display:inline-block;font-size:14px;font-weight:700;color:#fff;background:#1F883D;padding:3px 10px;border-radius:999px;margin-right:6px}
+.pr.merged .prst{background:#8250DF}
+.prtabs{display:flex;gap:4px;padding:0 12px;border-bottom:1px solid #E1E4E8}
+.prtab{font-size:15px;font-weight:700;padding:9px 12px;border:0;border-bottom:3px solid transparent;background:none;cursor:pointer;color:var(--sub)}
+.prtab.on{color:var(--ink);border-bottom-color:#FD8C73}
+.prpane{padding:14px 16px;font-size:16px;line-height:1.5;min-height:150px;display:flex;flex-direction:column;gap:10px}
+.prm{margin:0 16px 14px;border:1.5px solid #D0D7DE;border-radius:8px;padding:12px;font-size:15px;display:flex;align-items:center;gap:12px}
+.prm.done{border-color:#8250DF;background:#F6F0FF}
+.diff{border:1px solid #D0D7DE;border-radius:8px;overflow:hidden;font-size:14px;background:#fff}
+.diff .dh{background:#F6F8FA;padding:6px 10px;font-family:var(--mono);border-bottom:1px solid #D0D7DE}
+.dl{display:flex;gap:10px;padding:4px 10px;font-family:var(--mono);line-height:1.5}
+.dl i{font-style:normal;color:#8A90A0;width:22px;flex:none;text-align:right}
+.dl.add{background:#E6FFEC}.dl.del{background:#FFEBE9}
+/* 실행 로그 */
+.glog{background:#15181F;color:#E4E7EE;border-radius:12px;padding:10px 0;display:flex;flex-direction:column}
+.glog .ghd{padding:4px 16px 10px;font-size:16px;border-bottom:1px solid #2C313C;margin-bottom:4px;display:flex;align-items:center;gap:8px}
+.gstep{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font-size:16px;padding:7px 16px;border:0;background:none;color:#E4E7EE;cursor:pointer}
+.gstep:hover{background:#1F232C}
+.gstep::before{content:'▸';color:#7B8194;font-size:13px;width:10px}
+.gstep.open::before{content:'▾'}
+.gstep i{font-style:normal;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:900;flex:none;background:var(--good);color:#fff}
+.gstep i.x{background:var(--bad)}.gstep i.s{background:#4A5060;color:#B9BFCC}
+.gstep.skip{color:#7B8194}
+.gbody{padding:2px 16px 8px 62px;font-size:15px;line-height:1.6;color:#C9CED8}
+.glog .m{font-family:var(--mono);font-size:14px}
+.gbody .x{color:#FF8A80}
+/* PR 상태 체크 */
+.checks{border:1.5px solid #D0D7DE;border-radius:12px;background:#fff;overflow:hidden}
+.checks .chd{padding:12px 16px;font-size:17px;font-weight:700;display:flex;align-items:center;gap:10px;border-bottom:1px solid #E1E4E8}
+.checks .crow{padding:10px 16px;font-size:16px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #E1E4E8}
+.checks .cm{padding:14px 16px;display:flex;align-items:center;gap:12px;font-size:15px;color:var(--sub)}
+/* 사고 패널 */
+.incs{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.inc{border:1.5px solid var(--line);border-radius:12px;background:#fff;padding:12px 14px;min-height:118px;display:flex;flex-direction:column;gap:6px;transition:border-color .3s,background .3s}
+.inc h3{font-size:16px;color:var(--sub);margin:0}
+.inc .q{font-size:17px;color:#9AA1B0}
+.inc p{font-size:17px;line-height:1.45}
+.inc.bad{border-color:var(--bad);background:#FDF4F3}
+.inc.good{border-color:var(--good);background:#F2FAF6}
+.rev{display:grid;grid-template-columns:96px 1fr 44px;gap:8px;align-items:center;font-size:15px}
+.rev .tr{height:12px;border-radius:6px;background:#E4E7EC;overflow:hidden}.rev .tr s{display:block;height:100%;background:var(--good);text-decoration:none}
+/* Revert 모형 */
+.rvp{padding:14px 16px;display:flex;flex-direction:column;gap:12px;font-size:16px;min-height:236px}
+.nx{box-shadow:0 0 0 3px var(--gate);animation:pulse 1.6s ease infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(244,196,48,.45)}}
+.mbadge{display:inline-block;font-size:13px;font-weight:700;color:#fff;background:#8250DF;padding:2px 9px;border-radius:999px}
+.rvrow{display:flex;align-items:center;gap:10px;text-align:left;font-size:16px;padding:10px 12px;border:1.5px solid #D0D7DE;border-radius:8px;background:#fff;cursor:pointer;color:var(--ink)}
+.rvfield{border:1.5px solid #D0D7DE;border-radius:8px;padding:8px 10px;background:#fff}
+.rvlist{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+.rvlist li{font-size:16px;line-height:1.45;padding:8px 12px;border-radius:10px;border:1.5px solid var(--line);background:#fff;color:var(--sub)}
+.rvlist li.on{border-color:var(--ink);color:var(--ink);background:#FFF8E1}
+.rvlist li.done{color:var(--good);border-color:#BFE3D2}
+/* 시간대 */
+.tzf{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tzb{border:2px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff;display:flex;flex-direction:column;gap:4px}
+.tzb span{font-size:15px;color:var(--sub)}
+.tzb b{font-family:var(--mono);font-size:25px;font-weight:600}
+.tzb.bad{border-color:var(--bad);background:#FDF4F3}.tzb.bad b{color:var(--bad)}
+.tzb.ok{border-color:var(--good);background:#F2FAF6}.tzb.ok b{color:var(--good)}
+.chat{display:flex;flex-direction:column;gap:8px;padding:12px 14px;background:#FAFAFB}
+.bub{max-width:85%;font-size:16px;line-height:1.45;padding:8px 12px;border-radius:14px;background:#fff;border:1px solid #E1E4E8}
+.bub.me{align-self:flex-end;background:#E3E7FB;border-color:#C9D0F6}
+.rem{align-self:flex-start;font-size:15px;font-weight:700;padding:6px 12px;border-radius:8px;background:#FFF8E1;border:1.5px solid #E2B21F}
+/* 비교 표 */
+table.cmp{width:100%;border-collapse:collapse;font-size:17px}
+table.cmp th{text-align:left;font-size:15px;color:var(--sub);padding:8px 10px;border-bottom:2px solid var(--ink)}
+table.cmp td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.45}
+table.cmp td:first-child{font-weight:800;width:160px}
+td.bl{cursor:pointer;color:#9AA1B0;background:repeating-linear-gradient(135deg,#F3F4F7 0 10px,#FBFBF9 10px 20px)}
+td.bl.on{color:var(--ink);background:#FFF8E1}
+/* 퀴즈 보조 */
+.qpre{display:grid;grid-template-columns:1fr 1fr;gap:6px 18px;font-size:18px;line-height:1.4;background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:10px 16px}
+.opts.sm .opt{font-size:18px;padding:10px 16px}
+</style>
+
+<div id="app">
+<div id="stage"><div id="canvas"><div id="bar"></div>
+
+<section class="slide dark" data-title="표지">
+  <div class="kick">4. GitHub Actions로 자동 배포하기 · 섹션 3, 6</div>
+  <h1>브랜치와 PR로 머지하고,<br>잘못 나간 변경은 Revert로 되돌리기</h1>
+  <p class="lead" style="margin-top:16px;font-size:24px">main에 들어간 변경은 곧 사용자에게 나갑니다. 넣기 전에 확인하고, 나갔으면 되돌립니다.</p>
+  <div class="cover-flow" style="margin-top:36px">
+    <div class="cf-node dev" style="animation-delay:.1s"><b>작업 브랜치</b><span>고치고 커밋, 푸시</span></div>
+    <div class="cf-gate" style="animation-delay:.25s"><i>PR · 바뀐 줄 확인</i><s></s></div>
+    <div class="cf-node stg" style="animation-delay:.4s"><b>main</b><span>머지된 커밋</span></div>
+    <div class="cf-gate" style="animation-delay:.55s"><i>Actions 자동 배포</i><s></s></div>
+    <div class="cf-node prd" style="animation-delay:.7s"><b>Cloud Run</b><span>friend-agent, 실제 사용자</span></div>
+  </div>
+  <p class="byline" contenteditable="true" spellcheck="false">학습 정리 · 발표 hojitea-ui</p>
+  <aside class="notes">안녕하세요. 오늘 정리한 내용은 4장 'GitHub Actions로 자동 배포하기'의 섹션 3과 섹션 6입니다.
+섹션 3은 브랜치와 PR로 변경을 main에 넣는 흐름과 첫 워크플로 실행, 섹션 6은 자동 배포로 잘못 나간 변경을 Revert PR로 되돌리는 이야기입니다.
+중간에 퀴즈가 다섯 번 나옵니다. 조별로 맞혀 보세요. 맞힌 조에는 점수를 드립니다.</aside>
+</section>
+
+<section class="slide" data-title="main에 바로 고치지 않는 이유">
+  <div class="kick">섹션 3 · 브랜치와 PR</div>
+  <h2>main에서 직접 고치지 않고, 브랜치에서 고쳐 PR로 합칩니다</h2>
+  <div class="demo" id="flow" style="margin-top:12px">
+    <div class="fsteps"><span id="fsb"></span><span style="flex:1"></span><button class="btn" id="flownext">다음 단계 →</button></div>
+    <div class="locs">
+      <div class="loc"><b>내 컴퓨터</b><span>로컬 환경의 작업 브랜치</span><em class="pill" style="font-style:normal">변경</em></div>
+      <div class="loc"><b>GitHub 작업 브랜치</b><span>readme-owner-note</span><em class="pill" style="font-style:normal">변경</em></div>
+      <div class="loc"><b>GitHub main</b><span>배포 워크플로가 보는 곳</span><em class="pill" style="font-style:normal">변경</em></div>
+      <div class="loc usr"><b>사용자</b><span>Cloud Run friend-agent</span><em class="pill" style="font-style:normal">나감</em></div>
+    </div>
+    <div class="row" style="gap:14px;align-items:stretch">
+      <pre class="cmd" id="flowcmd" style="flex:1;min-height:84px"></pre>
+      <div class="card" style="flex:1;padding:14px 18px"><p id="flowmsg" style="color:var(--ink)"></p></div>
+    </div>
+  </div>
+  <div class="call" style="margin-top:14px">PR 화면에는 어느 파일의 어느 줄이 바뀌었는지가 남습니다. 나중에 무엇이 언제 배포되었는지 찾을 때도 이 화면을 엽니다.</div>
+  <aside class="notes">자동 배포를 붙이면 main에 들어간 커밋은 곧바로 사용자에게 나갑니다. 그래서 main에서 직접 고치지 않고, 브랜치에서 고친 뒤 PR로 합칩니다.
+('다음 단계'를 눌러 가며) 커밋까지는 내 컴퓨터에만 있고, 푸시하면 GitHub의 작업 브랜치에, 머지해야 비로소 main에 들어갑니다.
+6번 자동 배포는 배포 워크플로를 넣은 뒤에야 일어납니다. 실습에서는 README에 한 줄을 더하는 작은 변경으로 1~5번을 먼저 연습합니다.</aside>
+</section>
+
+<section class="slide" data-title="퀴즈 1 · 푸시와 머지" data-quiz="1">
+  <div class="quiz" data-q="q1"></div>
+  <aside class="notes">첫 퀴즈입니다. 방금 본 흐름 그대로입니다. 조별로 상의해서 골라 주세요. (60초 타이머가 자동으로 돌아갑니다)
+정답은 B. 푸시는 작업 브랜치를 GitHub에 올릴 뿐이고, PR을 열어 머지하기 전까지 main은 바뀌지 않습니다.</aside>
+</section>
+
+<section class="slide" data-title="PR 화면에서 확인하고 머지하기">
+  <div class="kick">섹션 3 · PR 화면</div>
+  <h2>바뀐 줄이 의도한 것뿐인지 보고 머지합니다</h2>
+  <div class="row grow" style="margin-top:12px">
+    <div class="col" style="flex:1.25">
+      <div class="gh pr" id="pr">
+        <div class="ghhead"><b>README에 저장소 설명 한 줄 추가</b> <span class="small">#1 (예시)</span><div style="margin-top:6px"><span class="prst" id="prstate">Open</span><span class="small">your-id wants to merge 1 commit into <b>main</b> from <b>readme-owner-note</b></span></div></div>
+        <div class="prtabs"><button class="prtab" data-t="conv">Conversation</button><button class="prtab" data-t="files">Files changed 1</button></div>
+        <div class="prpane" data-t="conv"><p>README.md 맨 아래에 저장소 설명을 한 줄 추가한다</p><p class="small">바뀐 줄은 Files changed 탭에서 봅니다.</p></div>
+        <div class="prpane" data-t="files" hidden>
+          <div class="diff"><div class="dh">README.md</div><div class="dl"><i>21</i><span>…</span></div><div class="dl add"><i>22</i><span>+ <span class="kr">이 저장소는 &lt;내 이름&gt;이 Cloud Run 배포 실습용으로 만들었다.</span></span></div></div>
+          <p class="small">초록은 추가, 빨강은 삭제된 줄입니다.</p>
+        </div>
+        <div class="prm" id="prmerge"><span style="flex:1">This branch has no conflicts with the base branch</span><button class="ghbtn" id="prmergebtn">Merge pull request</button></div>
+        <div class="prm done" id="prdone" hidden><span style="flex:1">your-id merged commit into <b>main</b> · 작업 브랜치 <b>readme-owner-note</b> 삭제됨</span></div>
+      </div>
+      <button class="btn ghost" id="prreset" style="align-self:flex-start">처음으로</button>
+    </div>
+    <div class="col" style="flex:.75">
+      <pre class="cmd">gh pr view --web
+gh pr merge --merge --delete-branch
+git switch main
+git pull</pre>
+      <div class="call">머지하면 상태가 <b>Merged</b>로 바뀌고, 커밋 기록 맨 위에 머지 커밋이 생깁니다. 지난 변경은 PR 목록의 <b>Closed</b> 탭에서 찾습니다.</div>
+      <div class="call red">에이전트에게 맡겼다면 푸시 전에 브랜치 이름과 대상을 봅니다. main으로 바로 푸시하거나 <code>--force</code>가 붙은 명령은 실행하지 않습니다.</div>
+    </div>
+  </div>
+  <aside class="notes">PR 화면에는 두 탭이 있습니다. Conversation에는 제목과 설명, Files changed에는 바뀐 줄이 초록(추가)과 빨강(삭제)으로 보입니다. (Files changed 탭 클릭)
+바뀐 줄이 의도한 것뿐인지 보고 머지합니다. (Merge pull request 클릭) 상태가 Merged로 바뀌고, 다 쓴 작업 브랜치는 지웁니다.
+에이전트에게 맡겼다면 푸시 전에 브랜치 이름과 대상을 보고, main으로 바로 푸시하거나 --force가 붙은 명령은 실행하지 않습니다.</aside>
+</section>
+
+<section class="slide" data-title="첫 워크플로 hello.yml">
+  <div class="kick">섹션 3 · 첫 워크플로</div>
+  <h2>Google Cloud 없이 도는 연습용 워크플로부터</h2>
+  <div class="row grow" style="margin-top:10px">
+    <pre class="cmd" id="yml" style="flex:1.1;font-size:15px;line-height:1.52">name: hello
+on:
+  <button class="flag" data-f="pr">pull_request:</button>
+  <button class="flag" data-f="wd">workflow_dispatch:</button>
+<button class="flag" data-f="perm">permissions:</button>
+  contents: read
+jobs:
+  hello:
+    <button class="flag" data-f="runs">runs-on: ubuntu-latest</button>
+    steps:
+      - name: <span class="kr">러너 정보 보기</span>
+        run: |
+          uname -a; python3 --version
+          <button class="flag" data-f="ls">ls -a</button>
+      - name: <span class="kr">저장소 코드 내려받기</span>
+        uses: <button class="flag" data-f="co">actions/checkout@v7</button>
+      - name: <span class="kr">내려받은 파일 보기</span>
+        run: |
+          ls
+          <button class="flag" data-f="env">if [ -f .env ]; then ...</button></pre>
+    <div class="col" style="flex:.9">
+      <div class="card fexp" id="yexp" style="min-height:178px"><h3>노란 밑줄을 눌러 보세요</h3><p>트리거, 권한, 러너, 내려받기 단계를 하나씩 설명합니다. (run 줄은 줄여서 보여 줍니다)</p></div>
+      <div class="call">에이전트가 만든 파일을 커밋하기 전에 세 가지를 봅니다. ① 트리거가 <code>pull_request</code>와 <code>workflow_dispatch</code> 두 개뿐인지 ② <code>permissions</code>가 <code>contents: read</code> 하나인지 ③ 액션 버전이 <code>@v7</code>인지</div>
+      <p class="small">푸시가 <code>without workflow scope</code>로 거절되면 <code>gh auth refresh -s workflow</code>로 권한을 더한 뒤 다시 푸시합니다.</p>
+    </div>
+  </div>
+  <aside class="notes">이제 첫 워크플로입니다. Google Cloud 권한 없이 도는 연습용 hello.yml로, 러너 정보와 내려받은 파일을 출력합니다.
+(노란 밑줄을 하나씩 눌러 설명) 트리거는 PR이 열리거나 커밋이 더해질 때의 pull_request와, Actions 탭에서 사람이 누르는 workflow_dispatch 두 개입니다. 권한은 코드 읽기 하나뿐입니다.
+에이전트가 이 파일을 만들었다면 커밋 전에 트리거, 권한, 액션 버전 세 가지를 확인합니다.</aside>
+</section>
+
+<section class="slide" data-title="hello 실행 로그 읽기">
+  <div class="kick">섹션 3 · 실행 결과</div>
+  <h2>러너는 실행마다 새 컴퓨터이고, 커밋만 받습니다</h2>
+  <div class="row grow" style="margin-top:12px">
+    <div class="col" style="flex:1.15">
+      <div class="glog" id="glog">
+        <div class="ghd"><span class="dot g"></span><b>hello</b><span class="small" style="color:#8A90A0">pull_request · 단계를 눌러 펼치기</span></div>
+      </div>
+    </div>
+    <div class="col" style="flex:.85;gap:12px">
+      <div class="card" style="padding:14px 18px"><h3>내려받기 전에는 <code>.</code>과 <code>..</code>뿐</h3><p>러너는 실행마다 새로 준비되는 컴퓨터입니다. <code>actions/checkout</code>이 커밋을 내려받은 뒤에야 파일이 생깁니다.</p></div>
+      <div class="card" style="padding:14px 18px"><h3>마지막 줄은 <code>.env</code> 없음</h3><p><code>.gitignore</code>에 있어 커밋되지 않았습니다. 그래서 로컬에만 있는 파일이나 커밋하지 않은 변경은 배포에 섞이지 않습니다.</p></div>
+      <div class="card" style="padding:14px 18px"><h3>Python 버전이 로컬과 다르면</h3><p>러너 이미지의 기본값이라 <code>.python-version</code>을 따르지 않습니다. 필요하면 설치 단계를 따로 적습니다.</p></div>
+    </div>
+  </div>
+  <aside class="notes">PR을 열면 몇 초 뒤 hello 상태 체크가 돌고, Details를 누르면 이 로그가 열립니다. (단계를 눌러 펼치기)
+코드를 내려받기 전 목록에는 점 두 개뿐입니다. 러너는 실행마다 새로 준비되는 컴퓨터라서입니다.
+내려받은 뒤에도 .env는 없습니다. .gitignore에 있어 커밋되지 않았기 때문입니다. 러너는 커밋만 받으니, 로컬에만 있는 파일이나 커밋하지 않은 변경은 배포에 섞이지 않습니다.</aside>
+</section>
+
+<section class="slide" data-title="실패한 단계와 머지 버튼">
+  <div class="kick">섹션 3 · 실패한 단계 보기</div>
+  <h2>상태 체크가 빨개도 머지 버튼은 그대로 눌립니다</h2>
+  <div style="margin:6px 0 14px"><span class="seg" id="failseg"><button data-v="0" class="on">exit 1 넣기 전</button><button data-v="1">exit 1 넣은 뒤</button><button data-v="2">git revert 뒤</button></span></div>
+  <div class="row grow">
+    <div class="col" style="flex:1.05">
+      <div class="glog" id="flog">
+        <div class="ghd"><span class="dot" id="fdot"></span><b>hello</b><span class="small" id="fsum" style="color:#8A90A0"></span></div>
+        <div class="gstep" style="cursor:default"><i id="fi0"></i><span>러너 정보 보기</span></div>
+        <div class="gbody" id="ferr" hidden><span class="m x">Error: Process completed with exit code 1.</span></div>
+        <div class="gstep" id="fs1" style="cursor:default"><i id="fi1"></i><span>저장소 코드 내려받기</span></div>
+        <div class="gstep" id="fs2" style="cursor:default"><i id="fi2"></i><span>내려받은 파일 보기</span></div>
+      </div>
+      <pre class="cmd" style="font-size:14px">git commit -am "..."; git push; gh run watch
+git revert --no-edit HEAD; git push</pre>
+    </div>
+    <div class="col" style="flex:.95">
+      <div class="checks">
+        <div class="chd"><span class="dot" id="cdot"></span><span id="chd"></span></div>
+        <div class="crow"><span class="dot" id="cdot2"></span><b>hello</b><span class="small" id="crow"></span></div>
+        <div class="cm"><span style="flex:1" id="cmsg"></span><button class="ghbtn" tabindex="-1">Merge pull request</button></div>
+      </div>
+      <div class="call">상태 체크는 결과를 보여 줄 뿐 머지를 막지 않습니다. 실패한 PR의 머지를 막는 설정은 CI 테스트를 붙이는 실습에서 다룹니다.</div>
+    </div>
+  </div>
+  <aside class="notes">단계는 위에서 아래로 실행되고 하나라도 실패하면 거기서 멈춥니다. 러너 정보 보기 단계 끝에 exit 1을 넣어 확인합니다. ('exit 1 넣은 뒤' 클릭)
+그 단계가 빨갛게 실패하고 아래 두 단계는 회색으로 건너뜁니다. PR의 상태 체크도 빨간 X인데, Merge 버튼은 그대로 눌립니다. 상태 체크는 결과만 보여 줄 뿐 머지를 막지 않습니다.
+확인이 끝나면 git revert로 되돌려 다시 초록 체크를 봅니다.</aside>
+</section>
+
+<section class="slide" data-title="퀴즈 2 · 체크 실패와 머지" data-quiz="1">
+  <div class="quiz" data-q="q5"></div>
+  <aside class="notes">두 번째 퀴즈, 방금 본 장면입니다.
+정답은 C. 머지를 막는 설정이 없으면 실패해도 버튼은 눌립니다. 실패한 단계와 원인을 보고 머지할지 정합니다.</aside>
+</section>
+
+<section class="slide" data-title="hello.yml에서 배포 워크플로로">
+  <div class="kick">섹션 3 → 섹션 6</div>
+  <h2>배포 워크플로는 hello.yml에 세 가지가 더해진 파일입니다</h2>
+  <div class="row" style="margin-top:12px">
+    <div class="col"><div class="lbl2">hello.yml</div><pre class="cmd" style="font-size:15px;line-height:1.6">on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+steps:
+  - uses: actions/checkout@v7
+  - run: ...</pre></div>
+    <div class="col"><div class="lbl2">배포 워크플로 <span class="small">(요약, 초록 줄이 다른 곳)</span></div><pre class="cmd" style="font-size:15px;line-height:1.6">on:
+<span class="add">  push:</span>
+<span class="add">    branches: [main]</span>
+permissions:
+  contents: read
+<span class="add">  id-token: write</span>
+steps:
+  - uses: actions/checkout@v7
+<span class="add">  - uses: google-github-actions/auth</span>
+<span class="add">  - uses: google-github-actions/deploy-cloudrun</span></pre></div>
+  </div>
+  <div class="row" style="margin-top:14px">
+    <div class="card grow" style="padding:12px 18px"><h3>머지한 뒤 Run workflow</h3><p><code>workflow_dispatch</code> 버튼은 파일이 main에 있어야 Actions 탭에 생깁니다. 직접 실행하면 이벤트 이름이 <code>workflow_dispatch</code>로 찍힙니다.</p></div>
+    <div class="call red grow">이제 main에 들어간 변경은 배포 명령 없이 사용자에게 나갑니다. 편해진 만큼 <b>잘못된 변경도 같은 속도로</b> 나갑니다.</div>
+  </div>
+  <aside class="notes">초록 체크를 보고 머지하면 Actions 탭에 Run workflow 버튼이 생깁니다. workflow_dispatch는 파일이 main에 있어야 버튼이 생기기 때문입니다.
+배포 워크플로는 같은 구조에 세 가지가 다릅니다. 트리거가 main에 대한 push이고, Google Cloud 인증용 id-token: write 권한과 인증·배포 단계가 더해집니다.
+이제 main에 들어간 변경은 배포 명령 없이 나갑니다. 편해진 만큼 잘못된 변경도 같은 속도로 나갑니다. 여기서부터 섹션 6입니다.</aside>
+</section>
+
+<section class="slide" data-title="시작하지 않는 변경 머지하기">
+  <div class="kick">섹션 6 · 첫 번째 잘못된 변경 rename-key.patch</div>
+  <h2>사용자 화면은 멀쩡한데, main은 깨져 있습니다</h2>
+  <div class="row grow" style="margin-top:12px">
+    <div class="col" style="flex:.8">
+      <div class="card" style="padding:14px 18px"><h3>바뀐 것: 키를 읽는 환경변수 이름</h3>
+        <div class="diff" style="margin:6px 0 8px"><div class="dl del"><i></i><span>- LLM_API_KEY</span></div><div class="dl add"><i></i><span>+ OPENAI_API_KEY</span></div></div>
+        <p style="font-size:17px">로컬은 <code>.env</code> 이름만 바꾸면 잘 돕니다. Cloud Run에는 시크릿이 <code>LLM_API_KEY</code>라는 이름으로 연결되어 있습니다.</p></div>
+      <div style="display:flex;gap:10px"><button class="btn" id="rkgo">머지하고 지켜보기</button><button class="btn ghost" id="rkreset">처음으로</button></div>
+      <div class="call red" id="rkcall" hidden>main에는 시작하지 않는 코드가 남아 있어서, 다른 변경을 머지해도 그 배포가 똑같이 실패합니다. <b>main을 되돌려야 합니다.</b></div>
+    </div>
+    <div class="col" style="flex:1.2">
+      <div class="incs" id="rk">
+        <div class="inc"><h3>① Actions 실행</h3><div class="a" hidden><p><span class="dot r"></span> <b>deploy</b> 작업이 빨간 X로 끝남</p></div><div class="q">머지하면 어떻게 될까요?</div></div>
+        <div class="inc"><h3>② Cloud Run 리비전</h3><div class="a" hidden><div class="rev"><span>새 리비전 ⚠</span><span class="tr"><s style="width:0"></s></span><b>0%</b></div><div class="rev" style="margin-top:6px"><span>이전 리비전</span><span class="tr"><s style="width:100%"></s></span><b>100%</b></div></div><div class="q">?</div></div>
+        <div class="inc"><h3>③ 사용자 화면</h3><div class="a" hidden><p>말을 걸면 아무 일 없다는 듯 답합니다. 이전 리비전이 계속 요청을 처리합니다.</p></div><div class="q">?</div></div>
+        <div class="inc"><h3>④ Cloud Run 로그</h3><div class="a" hidden><p>새 버전이 <code>OPENAI_API_KEY</code>를 찾지 못하고 시작하자마자 종료. 스타트업 프로브를 통과하지 못했습니다.</p></div><div class="q">?</div></div>
+      </div>
+    </div>
+  </div>
+  <aside class="notes">첫 번째 잘못된 변경은 키를 읽는 환경변수 이름을 LLM_API_KEY에서 OPENAI_API_KEY로 바꾸는 패치입니다. 로컬에서는 .env 이름만 같이 바꾸면 잘 돕니다.
+머지하면 어떻게 될지 조별로 먼저 짐작해 보세요. ('머지하고 지켜보기' 클릭)
+Actions는 배포 단계에서 빨갛게 끝나지만 사용자 화면은 멀쩡합니다. 새 리비전이 시작 검사를 통과하지 못해 트래픽 0%로 남고, 이전 리비전이 계속 답하기 때문입니다. 원인은 Cloud Run 로그에 있습니다.
+하지만 main에는 시작하지 않는 코드가 들어 있어 다음 머지도 똑같이 실패합니다. 그래서 main을 되돌립니다.</aside>
+</section>
+
+<section class="slide" data-title="Revert PR로 되돌리기">
+  <div class="kick">섹션 6 · 되돌리기</div>
+  <h2>머지된 PR의 Revert 버튼으로, 되돌리는 PR을 만듭니다</h2>
+  <div class="row grow" style="margin-top:12px">
+    <div class="col" style="flex:1.15">
+      <div class="gh" id="rv">
+        <div class="ghhead" id="rvhead"></div>
+        <div class="rvp" id="rvbody"></div>
+      </div>
+      <button class="btn ghost" id="rvreset" style="align-self:flex-start">처음으로</button>
+    </div>
+    <div class="col" style="flex:.85;gap:10px">
+      <ol class="rvlist" id="rvlist">
+        <li>1. Pull requests › Closed 탭에서 그 PR 열기</li>
+        <li>2. Merged 표시 옆의 Revert 누르기</li>
+        <li>3. 제목 확인 후 Create pull request</li>
+        <li>4. Files changed에서 되돌린 줄 확인 후 머지</li>
+        <li>5. Actions에서 새 배포가 초록인지 보기</li>
+      </ol>
+      <div class="call red">main에 직접 푸시해서 되돌리지 않습니다. 되돌린 기록도 PR로 남겨야 무엇이 언제 나갔다 돌아왔는지 찾을 수 있습니다.</div>
+    </div>
+  </div>
+  <aside class="notes">머지된 PR 화면의 Revert 버튼을 누르면, 그 PR이 바꾼 줄을 반대로 되돌리는 브랜치가 만들어지고 PR을 여는 화면이 나옵니다. (모형의 노란 버튼을 차례로 눌러 시연)
+Create pull request를 눌러야 PR이 생깁니다. Files changed에서 OPENAI_API_KEY가 LLM_API_KEY로 돌아가는지 보고 머지하면, 다시 배포가 돌고 초록으로 끝납니다.
+에이전트에게 맡길 때는 git revert로 만든 커밋을 PR로 올려도 결과는 같습니다. main에 직접 푸시해서 되돌리겠다는 제안은 받지 않습니다.</aside>
+</section>
+
+<section class="slide" data-title="퀴즈 3 · 잘못된 변경 복구" data-quiz="1">
+  <div class="quiz" data-q="q7"></div>
+  <aside class="notes">세 번째 퀴즈입니다.
+정답은 C. 되돌리는 PR을 만들어 바뀐 줄을 검토하고 머지한 뒤, 복구 배포와 서비스까지 확인합니다. 강제 푸시는 기록이 남지 않고, 실행을 다시 돌려도 코드는 그대로입니다.</aside>
+</section>
+
+<section class="slide" data-title="시작은 되지만 틀린 변경">
+  <div class="kick">섹션 6 · 두 번째 잘못된 변경 reminder-timezone.patch</div>
+  <h2>배포는 초록인데, 약속은 9시간 늦게 저장됩니다</h2>
+  <div style="display:flex;align-items:center;gap:14px;margin:4px 0 12px"><span class="seg" id="tzseg"><button data-v="local">로컬 환경 (한국 시간)</button><button data-v="cloud">Cloud Run (UTC)</button></span><span class="small">"저장 형식을 단순하게"라는 주석이 달린 한 줄: 저장 전에 시간대 정보를 뺀다</span></div>
+  <div class="tzf">
+    <div class="tzb"><span>① 부탁: 내일 아침 8시</span><b>08:00+09:00</b></div>
+    <div class="tzb"><span>② 패치: 시간대 정보 빼기</span><b>08:00</b></div>
+    <div class="tzb" id="tz3"><span id="tz3l"></span><b id="tz3v"></b></div>
+    <div class="tzb" id="tz4"><span>④ 화면에 한국 시간으로 표시</span><b id="tz4v"></b></div>
+  </div>
+  <div class="row grow" style="margin-top:14px">
+    <div class="browser" style="flex:1">
+      <div class="bchrome"><i></i><i></i><i></i><div class="burl" id="tzurl"></div></div>
+      <div class="chat"><div class="bub me">내일 아침 8시에 물 마시라고 알려 줘</div><div class="bub">좋아요, 내일 아침 8시에 알려 드릴게요!</div><div class="rem" id="tzrem"></div></div>
+    </div>
+    <div class="col" style="flex:1;gap:10px">
+      <div class="call" id="tzmsg"></div>
+      <div class="card" style="padding:12px 16px"><p style="font-size:17px">지금은 약속이 인스턴스 메모리에만 있어 새 리비전이 뜨면 사라집니다. 데이터베이스였다면 잘못 저장된 약속은 코드를 되돌려도 남아 따로 고쳐야 합니다.</p></div>
+    </div>
+  </div>
+  <aside class="notes">두 번째 변경은 약속을 저장하기 전에 시각에서 시간대 정보를 빼는 한 줄입니다. '저장 형식을 단순하게'라는 주석까지 있어 리뷰에서 지나치기 쉽습니다.
+이번엔 Actions도 초록, 새 리비전도 트래픽을 받습니다. 그런데 '내일 아침 8시'로 부탁한 약속이 17:00으로 저장됩니다. ('Cloud Run' 클릭)
+시간대를 뺀 시각은 코드가 도는 컴퓨터의 시간대로 읽힙니다. 로컬은 한국 시간, Cloud Run은 UTC라서 화면에서 9시간이 더해집니다. 이것도 Revert PR로 되돌리고 08:00으로 저장되는지 확인합니다.</aside>
+</section>
+
+<section class="slide" data-title="퀴즈 4 · 시간대 버그" data-quiz="1">
+  <div class="quiz" data-q="q6"></div>
+  <aside class="notes">네 번째 퀴즈입니다.
+정답은 B. 시간대 정보가 없는 시각을 UTC 서버가 해석해서, 한국 시간으로 보여 줄 때 9시간 차이가 생깁니다. 배포는 성공했으니 D는 틀립니다.</aside>
+</section>
+
+<section class="slide" data-title="두 변경 비교">
+  <div class="kick">섹션 6 · 오늘 겪은 변경 정리</div>
+  <h2>자동 배포가 막아 준 것, 막지 못한 것</h2>
+  <p class="lead" style="margin-bottom:10px">빈칸을 눌러 채워 보세요. <button class="btn ghost" id="cmpall" style="margin-left:8px">모두 채우기</button> <button class="btn ghost" id="cmpreset">비우기</button></p>
+  <table class="cmp" id="cmp">
+    <thead><tr><th>변경</th><th>Actions 결과</th><th>사용자에게 보인 것</th><th>원인을 찾은 곳</th><th>되돌린 방법</th></tr></thead>
+    <tbody>
+      <tr><td>키 환경변수 이름 변경</td><td class="bl" data-a="배포 단계에서 빨간 X"></td><td class="bl" data-a="아무 일 없음. 이전 리비전이 계속 처리"></td><td class="bl" data-a="Cloud Run 로그의 오류 줄"></td><td class="bl" data-a="Revert PR 머지 → 새 배포 초록"></td></tr>
+      <tr><td>약속 시각 저장 형식 단순화</td><td class="bl" data-a="초록. 새 리비전이 트래픽을 받음"></td><td class="bl" data-a="8시 약속이 17:00으로 저장"></td><td class="bl" data-a="서비스 화면에서 직접 약속을 걸어 보고 로컬과 비교"></td><td class="bl" data-a="Revert PR 머지 → 08:00 저장 확인"></td></tr>
+    </tbody>
+  </table>
+  <div class="row" style="margin-top:16px">
+    <div class="call grow">시작 검사(스타트업 프로브)는 <b>앱이 뜨는지</b>만 봅니다. 그래서 시작하지 않는 변경은 막았지만, 동작이 틀린 변경은 그대로 나갔습니다.</div>
+    <div class="call green grow">두 번째를 머지 전에 잡으려면 시간대를 확인하는 <b>테스트</b>가 PR에서 돌거나, 사용자보다 먼저 써 보는 <b>서버</b>에서 사람이 확인해야 합니다.</div>
+  </div>
+  <aside class="notes">교안의 정리 표를 채워 봅니다. (빈칸을 눌러 하나씩 채우기) 실습 때는 Actions 탭의 실행 시각을 비교해 걸린 시간도 적습니다.
+두 변경 모두 PR에서 바뀐 줄을 보고 머지했는데, 첫 번째는 사용자에게 나가지 않고 두 번째는 나갔습니다. 시작 검사는 앱이 뜨는지만 보기 때문입니다.
+두 번째 변경을 머지 전에 잡으려면 시간대를 확인하는 테스트가 PR에서 돌거나, 사용자보다 먼저 써 보는 서버에서 사람이 확인해야 합니다. 이것이 다음 장의 CI 테스트와 staging입니다.</aside>
+</section>
+
+<section class="slide" data-title="퀴즈 5 · 확인 위치" data-quiz="1">
+  <div class="quiz" data-q="q4"></div>
+  <aside class="notes">마지막 퀴즈입니다. 오늘 열어 본 네 곳을 짝지어 보세요.
+정답은 B. 시작 실패 원인은 Cloud Run 로그, 바뀐 코드 줄은 PR의 Files changed, 실패한 단계는 Actions 로그, 사용자가 보는 결과는 실제 서비스 화면에서 확인합니다.</aside>
+</section>
+
+<section class="slide dark" data-title="정리와 조별 점수">
+  <div class="kick">정리</div>
+  <h2 style="color:#fff">PR로 확인하고 넣고, 잘못 나가면 PR로 되돌린다</h2>
+  <div class="row grow" style="margin-top:18px;gap:40px">
+    <div class="col" style="flex:1.1;gap:16px">
+      <div style="font-size:20px;line-height:1.55"><b style="color:var(--gate)">흐름</b><br>브랜치 → 커밋 → 푸시 → PR에서 바뀐 줄 확인 → 머지. main 직접 푸시와 <code>--force</code>는 쓰지 않는다.</div>
+      <div style="font-size:20px;line-height:1.55"><b style="color:var(--gate)">워크플로</b><br>러너는 실행마다 새 컴퓨터이고 커밋만 받는다. 상태 체크가 실패해도 머지는 막히지 않는다.</div>
+      <div style="font-size:20px;line-height:1.55"><b style="color:var(--gate)">자동 배포의 대가</b><br>시작하지 않는 변경은 이전 리비전이 버텨 주지만, 틀린 동작은 그대로 나간다. 되돌리기는 Revert PR.</div>
+      <p class="small" style="color:#8A90A0">참고 자료: GitHub Actions 이해, 워크플로 구문, google-github-actions/auth · deploy-cloudrun, 끌어오기 요청 되돌리기</p>
+    </div>
+    <div class="col" style="flex:.9;gap:12px">
+      <div style="font-size:17px;font-weight:700;color:#B9BFCC">조별 점수</div>
+      <div id="finalScore" class="col" style="gap:12px;flex:none"></div>
+      <button class="btn ghost" id="openScore" style="align-self:flex-start">점수판 열기</button>
+    </div>
+  </div>
+  <aside class="notes">정리하겠습니다. 첫째, 변경은 브랜치에서 고쳐 PR로 바뀐 줄을 확인한 뒤 머지합니다. 둘째, 러너는 실행마다 새 컴퓨터이고 커밋만 받으며, 상태 체크 실패는 머지를 막지 않습니다. 셋째, 시작하지 않는 변경은 이전 리비전이 버텨 주지만 틀린 동작은 그대로 나가고, 되돌리기는 Revert PR로 합니다.
+오른쪽은 오늘 퀴즈 점수입니다. 수고하셨습니다.</aside>
+</section>
+
+</div></div>
+<div id="notes"></div>
+<div id="side">
+  <div class="clock"><span id="clk">00:00</span><button id="clkgo">시작</button><button id="clkre">초기화</button></div>
+  <div><div class="lbl">지금</div><div class="now" id="snow"></div></div>
+  <div class="lbl">발표자 노트</div>
+  <div class="snotes" id="snotes"></div>
+  <div class="next" id="snext"></div>
+  <div id="nextPrev"><div id="nextCanvas"></div></div>
+</div>
+<div id="tools">
+  <button id="prev" aria-label="이전 슬라이드">←</button><span id="count"></span><button id="next" aria-label="다음 슬라이드">→</button>
+  <span class="sp"></span>
+  <button id="bNotes">노트 N</button><button id="bPres">발표자 보기 P</button><button id="bScore">점수판 S</button><button id="bList">목록 O</button><button id="bAud">청중 화면 H</button><button id="bFull">전체 화면 F</button><button id="bSync">두 창 연결</button>
+  <span id="syncBadge" hidden>● 다른 창과 연결됨</span>
+  <span class="hint">퀴즈 화면에서 A~D 키로 답 고르기</span>
+</div>
+</div>
+
+<div class="ov" id="ovList" hidden><div class="ovbox"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h2 style="margin:0">슬라이드 목록</h2><button class="btn ghost" data-close>닫기</button></div><div class="ovlist" id="ovItems"></div><p class="small" style="margin-top:10px">노란 칸은 퀴즈 슬라이드입니다.</p></div></div>
+<div class="ov" id="ovSync" hidden><div class="ovbox" style="width:min(600px,100%)"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><h2 style="margin:0">두 창으로 발표하기</h2><button class="btn ghost" data-close>닫기</button></div>
+<p class="small">같은 브라우저에서 이 덱을 두 번 열면 두 창이 함께 움직입니다. 슬라이드 넘기기, 퀴즈 답, 시뮬레이터 조작, 점수가 서로 따라갑니다. 노트와 발표자 보기는 창마다 따로입니다.</p>
+<ol class="steps">
+<li>이 창을 프로젝터 쪽 모니터에 둡니다.</li>
+<li><span class="kbd">P</span>를 누르면 발표자 노트 창(시계, 지금 슬라이드, 다음 슬라이드, 노트)이 새로 열리고, 이 창은 전체 화면 청중 화면이 됩니다.</li>
+<li>노트 창을 노트북 화면으로 옮겨 진행합니다. 노트 창에서 넘기거나 누르면 청중 화면도 똑같이 바뀝니다.</li>
+</ol>
+<p class="small">새 창이 막혀 있으면 이 창 오른쪽에 노트가 나옵니다. 그럴 때는 같은 링크를 같은 브라우저의 새 창에서 직접 한 번 더 열어도 됩니다(프로젝터 쪽 창에서 <span class="kbd">H</span>, <span class="kbd">F</span>). 다른 브라우저나 다른 컴퓨터끼리는 연결되지 않습니다.</p>
+<div class="syncstat" id="syncStat"></div></div></div>
+<div id="toast" hidden></div>
+<div class="ov" id="ovScore" hidden><div class="ovbox" style="width:min(520px,100%)"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><h2 style="margin:0">조별 점수판</h2><button class="btn ghost" data-close>닫기</button></div><p class="small">퀴즈 화면에서 맞힌 조 버튼을 누르면 1점씩 올라갑니다. 여기서 이름을 고치고 점수를 직접 조정할 수 있습니다.</p><div id="sbRows"></div><div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn ghost" id="sbAdd">조 추가</button><button class="btn ghost" id="sbDel">마지막 조 빼기</button><span style="flex:1"></span><button class="btn ghost" id="sbReset">점수 모두 지우기</button></div><p class="small" id="sbConfirm" hidden style="margin-top:8px;color:var(--bad)">한 번 더 누르면 모든 점수가 지워집니다.</p></div></div>
+
+<script>
+{
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const L='ABCD';
+/* 읽기 모드: <html data-mode="reader"> 로 열면 혼자 넘겨 보는 덱(발표자 기능 숨김, 해설 표시) */
+const READER=document.documentElement.dataset.mode==='reader';
+/* 두 창 동기화: 같은 브라우저의 같은 덱끼리 BroadcastChannel로 주고받는다 */
+const sync={ch:null,remote:false,ready:false,log:[],got:false,last:0,id:Math.random().toString(36).slice(2)};
+if(!READER){try{sync.ch=new BroadcastChannel('ga-deck-sync')}catch(e){}}
+const post=m=>{if(!sync.ch||sync.remote||!sync.ready)return;m.from=sync.id;try{sync.ch.postMessage(m)}catch(e){}};
+
+/* ---------- 퀴즈 데이터 ---------- */
+const QZ={
+ q1:{tag:'퀴즈 1',q:'작업 브랜치를 GitHub에 푸시했지만 PR은 아직 열지 않았다. 변경 상태로 가장 알맞은 것은?',o:['로컬 환경에만 존재한다.','GitHub의 작업 브랜치에 있고 main에는 아직 반영되지 않았다.','GitHub의 main에 자동으로 합쳐졌다.','PR을 열지 않았으므로 GitHub에는 아무 변경도 없다.'],a:1,ex:'푸시는 작업 브랜치를 GitHub에 올린다. PR 머지 전까지 main은 바뀌지 않는다.'},
+ q5:{tag:'퀴즈 2',q:'PR의 워크플로가 실패했지만 머지 버튼이 활성화되어 있다. 가장 적절한 판단은?',one:1,o:['버튼이 활성화되어 있으므로 변경에 문제가 없다고 판단한다.','실패한 워크플로가 자동으로 변경을 되돌렸다고 판단한다.','머지 차단 설정이 없을 수 있으므로 실패 단계와 원인을 확인한 뒤 결정한다.','이전 Cloud Run 리비전도 즉시 중단됐다고 판단한다.'],a:2,ex:'실패 상태가 자동으로 머지를 막는 것은 아니다. 실패 원인을 살핀 뒤 머지 여부를 결정한다.'},
+ q7:{tag:'퀴즈 3',q:'변경을 머지한 뒤 앱이 시작하지 않는 문제가 발견됐다. 복구 절차로 가장 알맞은 것은?',one:1,o:['로컬에서 main을 수정하고 강제 푸시한 뒤 기록을 남기지 않는다.','원래 PR을 삭제하고 아무 변경도 하지 않는다.','변경을 되돌리는 PR을 만들고 변경 줄을 검토한 뒤 머지하며, 복구 배포와 서비스를 확인한다.','실패한 Actions 실행을 다시 실행하면 코드도 자동 복구된다.'],a:2,ex:'되돌림을 PR로 기록하고 검토·머지한 뒤 복구 배포 및 사용자 관점 동작을 확인한다.'},
+ q6:{tag:'퀴즈 4',q:'로컬에서는 오전 8시 약속이 맞게 저장되지만, UTC를 사용하는 서버에 배포한 뒤 화면에는 오후 5시로 표시된다. 가장 타당한 원인은?',one:1,o:['Actions가 숨김 파일을 삭제해 약속 데이터를 바꿨다.','시간대 정보가 없는 시각을 서버가 UTC로 해석해 한국 시간 표시에서 9시간 차이가 생겼다.','GitHub의 작업 브랜치가 자동으로 한국 시간으로 바뀌었다.','배포가 실패했으므로 이전 리비전이 시간을 변환했다.'],a:1,ex:'시간대 정보 없이 저장된 값을 UTC 서버가 해석하면 한국 시간과 9시간 차이가 날 수 있다.'},
+ q4:{tag:'퀴즈 5',q:'아래 상황을 해결할 때 가장 적절한 확인 위치는?',one:1,sm:1,pre:'<div class="qpre"><span>① 새 Cloud Run 리비전이 시작하지 못한 이유</span><span>② PR에서 실제 수정된 코드 줄</span><span>③ 워크플로의 어느 단계가 실패했는지</span><span>④ 사용자가 보는 약속 시각</span></div>',o:['① Actions 로그 · ② Cloud Run 로그 · ③ 서비스 화면 · ④ PR','① Cloud Run 로그 · ② PR의 Files changed · ③ Actions 로그 · ④ 서비스 화면','① 서비스 화면 · ② Actions 로그 · ③ PR · ④ Cloud Run 리비전','① PR · ② 서비스 화면 · ③ Cloud Run 로그 · ④ Actions 로그'],a:1,ex:'시작 원인은 Cloud Run 로그, 코드 줄은 PR, 단계별 실행은 Actions 로그, 사용자 결과는 실제 서비스에서 확인한다.'}
+};
+const ORD={},SRT={},OX={};
+
+/* ---------- 점수 상태 ---------- */
+let S=store.get('ga-deck-score',null);
+if(!S||!Array.isArray(S.teams))S={teams:['1조','2조','3조','4조'],aw:{},adj:[0,0,0,0]};
+if(!S.adj)S.adj=S.teams.map(()=>0);
+const save=()=>{store.set('ga-deck-score',S);post({t:'score',S})};
+const LIVEQ=new Set([...document.querySelectorAll('.quiz')].map(q=>q.dataset.q||q.dataset.o||q.dataset.s||q.dataset.x));
+const score=i=>Object.entries(S.aw).reduce((n,[id,arr])=>n+(LIVEQ.has(id)&&arr.includes(i)?1:0),0)+(S.adj[i]||0);
+function awardHTML(id){return `<div class="award" data-aw="${id}" hidden><span>맞힌 조 점수 주기</span>${S.teams.map((t,i)=>`<button class="chip${(S.aw[id]||[]).includes(i)?' on':''}" data-t="${i}"></button>`).join('')}</div>`}
+function fillAward(el){const id=el.dataset.aw;el.querySelectorAll('.chip').forEach(c=>{c.textContent=S.teams[+c.dataset.t]})}
+function refreshAwards(){$$('.award').forEach(a=>{const id=a.dataset.aw,wasHidden=a.hidden;a.outerHTML=awardHTML(id)});$$('.award').forEach(a=>{fillAward(a);const q=a.closest('.quiz');if(q&&q.dataset.revealed)a.hidden=false});renderFinal()}
+document.addEventListener('click',e=>{const c=e.target.closest('.award .chip');if(!c)return;const id=c.closest('.award').dataset.aw,t=+c.dataset.t;const arr=S.aw[id]||(S.aw[id]=[]);const k=arr.indexOf(t);if(k<0)arr.push(t);else arr.splice(k,1);c.classList.toggle('on',k<0);save();renderFinal();renderSB()});
+
+/* ---------- 타이머 ---------- */
+let tInt=null,tEl=null;
+function stopTimer(){if(tInt){clearInterval(tInt);tInt=null}if(tEl){tEl.textContent='';tEl.classList.remove('timeup');tEl=null}}
+const QSEC=60;
+function startTimer(span){stopTimer();let left=QSEC;tEl=span;span.textContent=left+'초';tInt=setInterval(()=>{left--;span.textContent=left>0?left+'초':'시간 끝';if(left<=0){clearInterval(tInt);tInt=null;span.classList.remove('timeup');void span.offsetWidth;span.classList.add('timeup')}},1000)}
+function head(tag,custom){return `<div class="qhead"><span class="qtag${custom?' custom':''}">${tag}</span><button class="btn ghost tbtn">타이머 멈춤·다시</button><span class="tleft"></span><span style="flex:1"></span><button class="btn ghost act">정답 보기</button><button class="btn ghost rst">다시</button></div>`}
+document.addEventListener('click',e=>{const b=e.target.closest('.tbtn');if(!b)return;const sp=b.parentNode.querySelector('.tleft');if(tEl===sp&&tInt){clearInterval(tInt);tInt=null;sp.textContent='멈춤';return}startTimer(sp)});
+
+/* ---------- 객관식 ---------- */
+function mc(el){const id=el.dataset.q,q=QZ[id];
+ el.innerHTML=head(q.tag,q.custom)+`<h3 class="qq">${q.q}</h3>${q.pre||''}<div class="opts${q.one?' one':''}${q.sm?' sm':''}">${q.o.map((t,i)=>`<button class="opt" data-i="${i}"><b>${L[i]}</b><span>${t}</span></button>`).join('')}</div><div class="ex" hidden><b>정답 ${L[q.a]}</b> · ${q.ex}</div>`+awardHTML(id);
+ fillAward(el.querySelector('.award'));
+ const pick=i=>{el.dataset.revealed=1;el.querySelectorAll('.opt').forEach((o,k)=>{o.classList.remove('right','wrong','dim');if(k===q.a)o.classList.add('right');else if(k===i)o.classList.add('wrong');else o.classList.add('dim')});el.querySelector('.ex').hidden=false;el.querySelector('.award').hidden=false;stopTimer()};
+ el._pick=pick;
+ el.querySelectorAll('.opt').forEach(o=>o.onclick=()=>pick(+o.dataset.i));
+ el.querySelector('.act').onclick=()=>pick(-1);
+ el.querySelector('.rst').onclick=()=>{delete el.dataset.revealed;mc(el)};
+}
+/* ---------- 순서 ---------- */
+function ord(el){const id=el.dataset.o,q=ORD[id];let seq=[];
+ el.innerHTML=head(q.tag,1)+`<h3 class="qq">${q.q}</h3><div class="olist">${q.show.map(i=>`<button class="oitem" data-i="${i}"><b>?</b><span>${q.items[i]}<small></small></span></button>`).join('')}</div><div class="ex" hidden></div>`+awardHTML(id);
+ fillAward(el.querySelector('.award'));
+ const items=[...el.querySelectorAll('.oitem')];
+ const paint=()=>items.forEach(b=>{const k=seq.indexOf(+b.dataset.i);b.classList.toggle('set',k>=0);b.querySelector('b').textContent=k>=0?k+1:'?'});
+ items.forEach(b=>b.onclick=()=>{if(el.dataset.revealed)return;const i=+b.dataset.i,k=seq.indexOf(i);if(k>=0)seq.splice(k,1);else seq.push(i);paint()});
+ el.querySelector('.act').onclick=()=>{el.dataset.revealed=1;let ok=0;items.forEach(b=>{const i=+b.dataset.i,k=seq.indexOf(i);const good=k===i;if(good)ok++;b.classList.add(good?'right':'wrong');b.querySelector('b').textContent=i+1;b.querySelector('small').textContent=good?'맞음':(k<0?'안 고름':'고른 순서 '+(k+1)+'번째')});const ex=el.querySelector('.ex');ex.hidden=false;ex.innerHTML=`<b>${ok} / ${items.length} 맞음</b> · CI 테스트는 staging 쪽과 main 쪽에서 두 번 돌고, main에 머지해도 승인 전에는 production이 바뀌지 않는다.`;el.querySelector('.award').hidden=false;stopTimer()};
+ el.querySelector('.act').textContent='채점';
+ el.querySelector('.rst').onclick=()=>{delete el.dataset.revealed;ord(el)};
+}
+/* ---------- 분류 ---------- */
+function srt(el){const id=el.dataset.s,q=SRT[id];const place=q.items.map(()=>'p');let sel=-1;
+ el.innerHTML=head(q.tag,1)+`<h3 class="qq" style="font-size:26px">${q.q} <span class="small">${q.hint}</span></h3><div class="pool" data-z="p"></div><div class="bins"><div class="bin" data-z="s"><h3>${q.cols.s}</h3><div class="inner"></div></div><div class="bin" data-z="d"><h3>${q.cols.d}</h3><div class="inner"></div></div></div><div class="ex" hidden></div>`+awardHTML(id);
+ fillAward(el.querySelector('.award'));
+ const zone=z=>z==='p'?el.querySelector('.pool'):el.querySelector(`.bin[data-z="${z}"] .inner`);
+ const paint=()=>{['p','s','d'].forEach(z=>zone(z).innerHTML='');q.items.forEach((it,i)=>{const b=document.createElement('button');b.className='sitem'+(i===sel?' sel':'');b.textContent=it[0];b.dataset.i=i;if(el.dataset.revealed)b.classList.add(place[i]===it[1]?'right':'wrong');zone(place[i]).appendChild(b)});el.querySelectorAll('.pool,.bin').forEach(z=>z.classList.toggle('target',sel>=0&&!el.dataset.revealed))};
+ el.addEventListener('click',e=>{if(el.dataset.revealed)return;const it=e.target.closest('.sitem');if(it){const i=+it.dataset.i;sel=sel===i?-1:i;paint();return}const z=e.target.closest('.pool,.bin');if(z&&sel>=0){place[sel]=z.dataset.z;sel=-1;paint()}});
+ el.querySelector('.act').textContent='채점';
+ el.querySelector('.act').onclick=()=>{el.dataset.revealed=1;sel=-1;let ok=0;q.items.forEach((it,i)=>{if(place[i]===it[1])ok++});paint();const ex=el.querySelector('.ex');ex.hidden=false;ex.innerHTML=`<b>${ok} / ${q.items.length} 맞음</b> · 프로젝트, 리전, 런타임 서비스 계정, 저장소 공통 변수는 함께 쓰고, 서비스 이름, 키 시크릿, 최대 인스턴스, ENV, 배포 브랜치, 승인 규칙은 따로 둔다.`;el.querySelector('.award').hidden=false;stopTimer()};
+ el.querySelector('.rst').onclick=()=>{delete el.dataset.revealed;srt(el)};
+ paint();
+}
+/* ---------- OX ---------- */
+function ox(el){const id=el.dataset.x,q=OX[id];
+ el.innerHTML=head(q.tag,1)+`<h3 class="qq" style="font-size:24px;margin:0">${q.q} <span class="small tally"></span></h3><div class="col" style="gap:6px">${q.rows.map((r,i)=>`<div class="oxrow" data-i="${i}"><b style="font-size:18px;width:22px">${i+1}</b><p>${r[0]}<span class="why" hidden></span></p><button class="oxb" data-v="1">O</button><button class="oxb" data-v="0">X</button></div>`).join('')}</div>`+awardHTML(id);
+ fillAward(el.querySelector('.award'));
+ let n=0,ok=0,shown=0;const tally=el.querySelector('.tally');
+ const reveal=(row,v)=>{if(row.classList.contains('done'))return;const r=q.rows[+row.dataset.i];row.classList.add('done');if(v!==null){row.classList.add(v===r[1]?'right':'wrong');row.querySelector(`.oxb[data-v="${v}"]`).classList.add('pick');n++;if(v===r[1])ok++}else{row.querySelector(`.oxb[data-v="${r[1]}"]`).classList.add('pick')}const w=row.querySelector('.why');w.hidden=false;w.textContent=(r[1]?'정답 O · ':'정답 X · ')+r[2];shown++;if(n)tally.textContent=`${ok} / ${n} 맞음`;if(shown===q.rows.length){el.dataset.revealed=1;el.querySelector('.award').hidden=false;stopTimer()}};
+ el.querySelectorAll('.oxrow').forEach(row=>row.querySelectorAll('.oxb').forEach(b=>b.onclick=()=>reveal(row,+b.dataset.v)));
+ el.querySelector('.act').onclick=()=>el.querySelectorAll('.oxrow').forEach(row=>reveal(row,null));
+ el.querySelector('.rst').onclick=()=>{delete el.dataset.revealed;ox(el)};
+}
+$$('.quiz[data-q]').forEach(mc);$$('.quiz[data-o]').forEach(ord);$$('.quiz[data-s]').forEach(srt);$$('.quiz[data-x]').forEach(ox);
+
+/* ---------- 슬라이드 2: 브랜치 흐름 ---------- */
+{const FS=[
+ ['시작','git switch main\ngit pull',[],'최신 main에서 시작합니다. 아직 고친 것은 없습니다.'],
+ ['1 브랜치','git switch -c readme-owner-note',[0],'main과 분리된 작업 공간을 만들고, README 맨 아래에 한 줄을 더합니다.'],
+ ['2 커밋','git add README.md\ngit commit -m "..."',[0],'커밋은 아직 내 컴퓨터에만 기록됩니다.'],
+ ['3 푸시','git push -u origin readme-owner-note',[0,1],'내 브랜치가 GitHub에 올라갑니다. main은 아직 그대로입니다.'],
+ ['4 PR','gh pr create --base main \\\n  --title "..." --body "..."',[0,1],'"이 변경을 main에 합쳐 달라"는 요청입니다. 바뀐 줄을 확인하는 화면이 생깁니다. main은 아직 그대로입니다.'],
+ ['5 머지','gh pr merge --merge --delete-branch',[0,2],'바뀐 줄을 확인하고 합칩니다. 이제 main에 들어갔고, 다 쓴 작업 브랜치는 지웁니다.'],
+ ['6 자동 배포','on:\n  push:\n    branches: [main]',[0,2,3],'배포 워크플로를 넣은 뒤에는 main에 들어간 커밋이 곧바로 사용자에게 나갑니다. 지금은 워크플로가 없어 일어나지 않습니다.']];
+ const box=$('#flow'),wrap=$('#fsb');wrap.style.display='flex';wrap.style.gap='8px';wrap.style.flexWrap='wrap';
+ wrap.innerHTML=FS.map((f,i)=>`<button class="fsb" data-i="${i}">${f[0]}</button>`).join('');
+ const btns=$$('.fsb',box),locs=$$('.loc',box);
+ const set=i=>{box.dataset.i=i;btns.forEach((b,k)=>b.classList.toggle('on',k===i));locs.forEach((l,k)=>l.classList.toggle('has',FS[i][2].includes(k)));$('#flowcmd').textContent=FS[i][1];$('#flowmsg').textContent=FS[i][3]};
+ btns.forEach((b,k)=>b.onclick=()=>set(k));$('#flownext').onclick=()=>set(Math.min(FS.length-1,+box.dataset.i+1));set(0)}
+
+/* ---------- 슬라이드 4: PR 모형 ---------- */
+{const pr=$('#pr'),tabs=$$('.prtab',pr);
+ const show=t=>{tabs.forEach(b=>b.classList.toggle('on',b.dataset.t===t));$$('.prpane',pr).forEach(p=>p.hidden=p.dataset.t!==t)};
+ tabs.forEach(b=>b.onclick=()=>show(b.dataset.t));
+ const reset=()=>{pr.classList.remove('merged');$('#prstate').textContent='Open';$('#prmerge').hidden=false;$('#prdone').hidden=true;show('conv')};
+ $('#prmergebtn').onclick=()=>{pr.classList.add('merged');$('#prstate').textContent='Merged';$('#prmerge').hidden=true;$('#prdone').hidden=false};
+ $('#prreset').onclick=reset;reset()}
+
+/* ---------- 슬라이드 5: hello.yml 설명 ---------- */
+const YX={pr:['pull_request','PR이 열리거나 PR에 커밋이 더해질 때 시작합니다. 워크플로 파일이 PR에 들어 있기만 해도 그 PR에서 바로 돕니다.'],
+ wd:['workflow_dispatch','Actions 탭에서 사람이 Run workflow 버튼을 누를 때 시작합니다. 버튼은 이 파일이 main에 있어야 생깁니다.'],
+ perm:['permissions: contents: read','저장소 코드를 읽는 권한 하나만 줍니다. 배포 워크플로는 여기에 Google Cloud 인증용 id-token: write가 더해집니다.'],
+ runs:['runs-on: ubuntu-latest','GitHub이 준비하는 Ubuntu 러너에서 돕니다. 이 이미지는 GitHub이 때때로 바꾸므로 운영체제와 Python 버전은 교안 캡처와 달라도 됩니다.'],
+ ls:['ls -a (내려받기 전)','러너가 비어 있는지 봅니다. 실행마다 새로 준비되는 컴퓨터라서 . 과 .. 만 보입니다.'],
+ co:['actions/checkout@v7','GitHub에 올라간 커밋을 내려받습니다. 템플릿의 배포 워크플로와 같은 @v7을 씁니다.'],
+ env:['.env 확인','로컬 환경에만 있는 .env가 러너에 있는지 봅니다. 결과는 ".env 없음"입니다.']};
+{const box=$('#yexp'),def=box.innerHTML;$$('#yml .flag').forEach(f=>f.onclick=()=>{const on=f.classList.contains('on');$$('#yml .flag').forEach(x=>x.classList.remove('on'));if(on){box.innerHTML=def;return}f.classList.add('on');const d=YX[f.dataset.f];box.innerHTML='';const h=document.createElement('h3');h.textContent=d[0];const p=document.createElement('p');p.textContent=d[1];box.append(h,p)})}
+
+/* ---------- 슬라이드 6: 실행 로그 ---------- */
+{const G=[['Set up job','GitHub이 ubuntu-latest 러너를 준비합니다.'],
+ ['러너 정보 보기','시작한 이벤트: <span class="m">pull_request</span> · 브랜치: <span class="m">add-hello-workflow</span><br><span class="m">Linux … GNU/Linux</span> · <span class="m">Python 3.x.x</span><br>코드를 내려받기 전 파일 목록: <span class="m">.  ..</span>',1],
+ ['저장소 코드 내려받기','<span class="m">actions/checkout@v7</span>: GitHub에 올라간 커밋을 내려받습니다.'],
+ ['내려받은 파일 보기','<span class="m">README.md  app  static  starter  …</span><br><span class="m">.env</span> 없음',1],
+ ['Post 저장소 코드 내려받기','코드 내려받기 단계가 남긴 설정을 정리합니다.'],
+ ['Complete job','GitHub이 러너를 치웁니다.']];
+ const box=$('#glog');G.forEach((g,i)=>{const b=document.createElement('button');b.className='gstep';b.innerHTML='<i>✓</i><span></span>';b.querySelector('span').textContent=g[0];const d=document.createElement('div');d.className='gbody';d.innerHTML=g[1];d.hidden=!g[2];b.classList.toggle('open',!!g[2]);b.onclick=()=>{d.hidden=!d.hidden;b.classList.toggle('open',!d.hidden)};box.append(b,d)})}
+
+/* ---------- 슬라이드 7: 실패한 단계 ---------- */
+{const set=v=>{$$('#failseg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));const bad=v==='1';
+ const ic=(id,c,t)=>{const i=$(id);i.className=c;i.textContent=t};
+ ic('#fi0',bad?'x':'',bad?'✕':'✓');ic('#fi1',bad?'s':'',bad?'–':'✓');ic('#fi2',bad?'s':'',bad?'–':'✓');
+ $('#fs1').classList.toggle('skip',bad);$('#fs2').classList.toggle('skip',bad);$('#ferr').hidden=!bad;
+ ['#fdot','#cdot','#cdot2'].forEach(d=>$(d).className='dot '+(bad?'r':'g'));
+ $('#fsum').textContent=bad?'failed · 아래 두 단계는 건너뜀':v==='2'?'succeeded · revert 커밋 뒤 다시 실행':'succeeded';
+ $('#chd').textContent=bad?'Some checks were not successful':'All checks have passed';
+ $('#crow').textContent=bad?'Failing after 9s (예시)':'Successful';
+ $('#cmsg').textContent=bad?'체크는 빨간 X인데 버튼은 그대로 눌립니다':'초록 체크를 보고 머지합니다'};
+ $$('#failseg button').forEach(b=>b.onclick=()=>set(b.dataset.v));set('0')}
+
+/* ---------- 슬라이드 10: 시작하지 않는 변경 ---------- */
+{const incs=$$('#rk .inc');let tm=[];
+ const reset=()=>{tm.forEach(clearTimeout);tm=[];incs.forEach(c=>{c.classList.remove('bad','good');c.querySelector('.a').hidden=true;c.querySelector('.q').hidden=false});$('#rkcall').hidden=true};
+ $('#rkgo').onclick=()=>{reset();const cls=['bad','bad','good','bad'];incs.forEach((c,i)=>tm.push(setTimeout(()=>{c.querySelector('.a').hidden=false;c.querySelector('.q').hidden=true;c.classList.add(cls[i])},500+i*700)));tm.push(setTimeout(()=>$('#rkcall').hidden=false,500+4*700))};
+ $('#rkreset').onclick=reset;reset()}
+
+/* ---------- 슬라이드 11: Revert 모형 ---------- */
+{const T='LLM API 키 환경변수 이름 변경';
+ const P=[
+  ['Pull requests › <b>Closed</b>',`<button class="rvrow nx" data-go="1"><span class="mbadge">Merged</span><span>${T}</span></button><div class="rvrow" style="cursor:default;color:var(--sub)"><span class="mbadge">Merged</span><span>연습용 hello 워크플로 추가</span></div>`],
+  [`<b>${T}</b> <span class="small">#3 (예시)</span>`,`<div style="display:flex;align-items:center;gap:10px"><span class="mbadge">Merged</span><span style="flex:1">your-id merged commit … into <b>main</b></span><button class="ghbtn gray nx" data-go="2">Revert</button></div><p class="small">버튼 자리는 Merged 표시 옆이나 "merged commit … into main" 줄 오른쪽입니다. 계정마다 다를 수 있습니다.</p>`],
+  ['<b>Open a pull request</b>',`<div class="rvfield">Revert "${T}"</div><div class="small">base: <b>main</b> ← compare: revert-…</div><button class="ghbtn nx" data-go="3" style="align-self:flex-start">Create pull request</button>`],
+  [`<b>Revert "${T}"</b> · Files changed`,`<div class="diff"><div class="dl del"><i></i><span>- OPENAI_API_KEY</span></div><div class="dl add"><i></i><span>+ LLM_API_KEY</span></div></div><p class="small">그 PR이 바꾼 줄만 반대로 돌아갔는지 봅니다.</p><button class="ghbtn nx" data-go="4" style="align-self:flex-start">Merge pull request</button>`],
+  ['Actions › <b>deploy</b>',`<div class="job" style="align-self:flex-start"><span class="dot g"></span>deploy</div><div class="call green">Revert PR 머지로 다시 배포가 돌고 초록으로 끝났습니다. main이 원래 코드로 돌아왔습니다.</div>`]];
+ const lis=$$('#rvlist li');
+ const set=i=>{$('#rvhead').innerHTML=P[i][0];$('#rvbody').innerHTML=P[i][1];lis.forEach((l,k)=>{l.classList.toggle('on',k===i);l.classList.toggle('done',k<i||i===4)})};
+ $('#rvbody').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)set(+b.dataset.go)});
+ $('#rvreset').onclick=()=>set(0);set(0)}
+
+/* ---------- 슬라이드 13: 시간대 ---------- */
+{const set=v=>{$$('#tzseg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));const c=v==='cloud';
+ $('#tz3l').textContent=c?'③ 서버 시간대(UTC)로 읽기':'③ 내 컴퓨터 시간대로 읽기';$('#tz3v').textContent=c?'08:00 UTC':'08:00 KST';
+ $('#tz4v').textContent=c?'17:00':'08:00';$('#tz3').className='tzb'+(c?' bad':'');$('#tz4').className='tzb '+(c?'bad':'ok');
+ $('#tzurl').textContent=c?'https://friend-agent-….run.app':'http://localhost:8080';
+ $('#tzrem').textContent=c?'약속: 다음 날 17:00 · 물 마시기':'약속: 다음 날 08:00 · 물 마시기';
+ $('#tzmsg').innerHTML=c?'Actions는 <b>초록</b>, 새 리비전이 트래픽을 받습니다. 앱이 정상으로 시작했으니 배포 단계에서 걸리는 것이 없고, 틀린 약속 시각이 그대로 사용자에게 나갑니다. 알림은 9시간 늦게 갑니다.':'같은 코드를 로컬에서 돌리면 08:00으로 제대로 저장됩니다. 로컬 환경은 한국 시간이라 시간대를 빼도 차이가 없기 때문입니다.'};
+ $$('#tzseg button').forEach(b=>b.onclick=()=>set(b.dataset.v));set('local')}
+
+/* ---------- 슬라이드 15: 비교 표 ---------- */
+{const cells=$$('#cmp td.bl');const fill=(c,on)=>{c.classList.toggle('on',on);c.textContent=on?c.dataset.a:'눌러서 채우기'};
+ cells.forEach(c=>{fill(c,false);c.onclick=()=>fill(c,!c.classList.contains('on'))});
+ $('#cmpall').onclick=()=>cells.forEach(c=>fill(c,true));$('#cmpreset').onclick=()=>cells.forEach(c=>fill(c,false))}
+
+/* ---------- 마지막 슬라이드 점수 ---------- */
+function renderFinal(){const box=$('#finalScore');const sc=S.teams.map((t,i)=>score(i));const max=Math.max(1,...sc);box.innerHTML='';S.teams.forEach((t,i)=>{const r=document.createElement('div');r.className='score-row';const n=document.createElement('span');n.textContent=t;const tr=document.createElement('div');tr.className='score-track';tr.innerHTML=`<div class="score-fill" style="width:${sc[i]/max*100}%"></div>`;const v=document.createElement('span');v.textContent=sc[i];v.style.textAlign='right';r.append(n,tr,v);box.appendChild(r)})}
+
+/* ---------- 점수판 오버레이 ---------- */
+function renderSB(){const box=$('#sbRows');if(!box)return;box.innerHTML='';S.teams.forEach((t,i)=>{const r=document.createElement('div');r.className='sbrow';const inp=document.createElement('input');inp.value=t;inp.id='team-'+i;inp.oninput=()=>{S.teams[i]=inp.value||((i+1)+'조');save();$$('.award .chip[data-t="'+i+'"]').forEach(c=>c.textContent=S.teams[i]);renderFinal()};const m=document.createElement('button');m.className='btn ghost';m.textContent='−1';m.onclick=()=>{S.adj[i]=(S.adj[i]||0)-1;save();renderSB();renderFinal()};const p=document.createElement('button');p.className='btn ghost';p.textContent='+1';p.onclick=()=>{S.adj[i]=(S.adj[i]||0)+1;save();renderSB();renderFinal()};const v=document.createElement('span');v.className='pts';v.textContent=score(i);r.append(inp,m,p,v);box.appendChild(r)})}
+$('#sbAdd').onclick=()=>{if(S.teams.length>=8)return;S.teams.push((S.teams.length+1)+'조');S.adj.push(0);save();renderSB();refreshAwards()};
+$('#sbDel').onclick=()=>{if(S.teams.length<=1)return;const k=S.teams.length-1;S.teams.pop();S.adj.pop();Object.values(S.aw).forEach(a=>{const j=a.indexOf(k);if(j>=0)a.splice(j,1)});save();renderSB();refreshAwards()};
+{let armed=false;$('#sbReset').onclick=()=>{if(!armed){armed=true;$('#sbConfirm').hidden=false;setTimeout(()=>{armed=false;$('#sbConfirm').hidden=true},3000);return}armed=false;$('#sbConfirm').hidden=true;S.aw={};S.adj=S.teams.map(()=>0);save();renderSB();refreshAwards()}}
+
+/* ---------- 덱 엔진 ---------- */
+const slides=$$('.slide'),N=slides.length;let cur=0;
+/* #presenter 로 열린 창 = 발표자 노트 창 (시계, 지금 슬라이드, 다음 슬라이드, 노트) */
+const POP=/presenter/.test(location.hash);
+function renderNext(){const box=$('#nextCanvas'),wrap=$('#nextPrev');if(!box)return;box.innerHTML='';
+ if(!document.body.classList.contains('pres')||cur>=N-1){wrap.hidden=cur>=N-1;return}wrap.hidden=false;
+ const c=slides[cur+1].cloneNode(true);c.removeAttribute('id');c.querySelectorAll('[id]').forEach(e=>e.removeAttribute('id'));c.querySelectorAll('aside').forEach(a=>a.remove());c.classList.add('on');box.appendChild(c);
+ box.style.transform='scale('+(wrap.clientWidth/1280||0.28)+')'}
+slides.forEach((s,i)=>{const f=document.createElement('div');f.className='foot';f.innerHTML=`<span>4장 섹션 3·6 · 자동 배포와 되돌리기</span><span>${i+1} / ${N}</span>`;const a=s.querySelector('aside.notes');s.insertBefore(f,a)});
+const canvas=$('#canvas'),stage=$('#stage');
+const fit=()=>{const s=Math.min(stage.clientWidth/1280,stage.clientHeight/720);canvas.style.setProperty('--s',Math.max(.1,s))};
+const ro=new ResizeObserver(fit);ro.observe(stage);
+const noteOf=i=>{const a=slides[i].querySelector('aside.notes');const t=a?a.textContent.trim():'';if(!READER)return t;
+ const q=slides[i].querySelector('.quiz');if(q&&!q.dataset.revealed)return '답을 고르거나 채점하면 해설이 나옵니다.';
+ /* 발표자에게만 해당하는 괄호 지시와 문장(조별 진행, 점수, 타이머)은 뺀다 */
+ return t.replace(/\s*\([^)]*(클릭|눌러|누르|보여|켜고|켰다|키로|타이머|상태|강조|시연)[^)]*\)/g,'').split('\n').map(line=>line.split(/(?<=[.!?])\s+/).filter(s=>!/조별|점수|타이머|맞힌 조|발표자가|외치게|부르게|상의하고|답을 모은/.test(s)).join(' ')).filter(Boolean).join('\n').replace(/다시 짚어 주세요/g,'기억해 두세요')};
+function go(i){i=Math.max(0,Math.min(N-1,i));const moved=i!==cur;if(moved)stopTimer();slides[cur].classList.remove('on');cur=i;slides[cur].classList.add('on');if(READER)document.body.style.backgroundColor=getComputedStyle(slides[cur]).backgroundColor;
+ if(moved&&!READER){const qz=slides[cur].querySelector('.quiz');if(qz&&!qz.dataset.revealed)startTimer(qz.querySelector('.tleft'))}
+ $('#count').textContent=(cur+1)+' / '+N;$('#bar').style.width=((cur+1)/N*100)+'%';
+ $('#notes').textContent=noteOf(cur);$('#snotes').textContent=noteOf(cur);$('#snow').textContent=(cur+1)+'. '+slides[cur].dataset.title;$('#snext').textContent=cur<N-1?'다음: '+(cur+2)+'. '+slides[cur+1].dataset.title:'마지막 슬라이드';
+ if(!POP){try{history.replaceState(null,'','#slide-'+(cur+1))}catch(e){}}
+ renderNext();if(typeof schedulePop==='function')schedulePop();
+ post({t:'go',i:cur});
+ if(!clockOn&&!clockStarted&&cur>0)clockStart();
+ if(slides[cur].contains($('#finalScore')))renderFinal()}
+const fromHash=()=>{if(POP)return 0;const m=/^#slide-(\d+)$/.exec(location.hash);return m?+m[1]-1:0};
+window.addEventListener('hashchange',()=>{if(POP||!/^#slide-\d+$/.test(location.hash)){if(!POP){try{history.replaceState(null,'','#slide-'+(cur+1))}catch(e){}}return}const i=fromHash();if(i!==cur)go(i)});
+
+/* 시계 */
+let clockOn=false,clockStarted=false,t0=0,acc=0,ci=null;
+const clockShow=()=>{const s=Math.floor((acc+(clockOn?Date.now()-t0:0))/1000);$('#clk').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+function clockStart(){clockOn=true;clockStarted=true;t0=Date.now();ci=setInterval(clockShow,500);$('#clkgo').textContent='멈춤'}
+function clockStop(){acc+=Date.now()-t0;clockOn=false;clearInterval(ci);$('#clkgo').textContent='시작';clockShow()}
+$('#clkgo').onclick=()=>clockOn?clockStop():clockStart();
+$('#clkre').onclick=()=>{if(clockOn)clockStop();acc=0;clockShow()};
+
+/* 툴바와 오버레이 */
+const tog=(cls,btn)=>{const on=document.body.classList.toggle(cls);$(btn).classList.toggle('on',on);setTimeout(()=>{fit();renderNext()},0)};
+/* P: 빈 새 창에 발표자 화면(시계, 지금 슬라이드, 다음 슬라이드, 노트)을 이 창이 직접 그린다.
+   이 창은 청중 화면(전체 화면). 새 창이 막히면 이 창 오른쪽에 노트 */
+let popWin=null,popDoc=null,popMO=null,popIv=null,popT=null;
+const popOK=()=>!!(popWin&&!popWin.closed&&popDoc);
+const cloneSlide=s=>{const c=s.cloneNode(true);c.removeAttribute('id');c.querySelectorAll('[id]').forEach(e=>e.removeAttribute('id'));c.querySelectorAll('aside').forEach(a=>a.remove());c.classList.add('on');return c};
+const POPCSS=`body{overflow:hidden;background:#15181F}
+#pp *{animation:none!important;transition:none!important}
+#pp{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 380px}
+#ppL{display:flex;flex-direction:column;padding:16px;gap:12px;min-width:0;min-height:0}
+#ppCur{position:relative;flex:1;min-height:0}
+#ppCurC{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;background:var(--bg);box-shadow:0 0 0 3px var(--gate)}
+#ppCurC .slide,#nextCanvas .slide{display:flex}
+#ppBar{display:flex;gap:10px;align-items:center;color:#E4E7EE;flex-wrap:wrap}
+#ppBar button,#ppR .clock button{font-size:14px;font-weight:700;padding:7px 12px;border-radius:8px;border:1px solid #3A3F4B;background:#1F232C;color:#E4E7EE;cursor:pointer}
+#ppCount{font-size:15px;font-weight:700;min-width:64px;text-align:center}
+#ppHint{font-size:13px;color:#8A90A0}
+#ppR{background:#1B1E25;color:#E4E7EE;padding:16px 18px;display:flex;flex-direction:column;gap:12px;border-left:1px solid #3A3F4B;min-height:0}
+#ppR .clock{display:flex;align-items:center;gap:10px;font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}
+#ppR .lbl{font-size:13px;color:#8A90A0;font-weight:700}
+#ppNow{font-size:17px;font-weight:700}
+#ppNotes{font-size:18px;line-height:1.7;white-space:pre-line;flex:1;overflow:auto;min-height:120px}
+#ppNext{font-size:15px;color:#B9BFCC;border-top:1px solid #3A3F4B;padding-top:10px}`;
+function renderPop(){if(!popOK())return;const d=popDoc;
+ const box=d.getElementById('ppCurC'),wrap=d.getElementById('ppCur');box.innerHTML='';box.appendChild(d.importNode(cloneSlide(slides[cur]),true));
+ const s=Math.min(wrap.clientWidth/1280,wrap.clientHeight/720)||0.5;box.style.transform='scale('+s+')';box.style.left=Math.max(0,(wrap.clientWidth-1280*s)/2)+'px';
+ const nb=d.getElementById('nextCanvas'),nw=d.getElementById('nextPrev');nb.innerHTML='';nw.hidden=cur>=N-1;
+ if(cur<N-1){nb.appendChild(d.importNode(cloneSlide(slides[cur+1]),true));nb.style.transform='scale('+(nw.clientWidth/1280||0.28)+')'}
+ d.getElementById('ppNotes').textContent=noteOf(cur);d.getElementById('ppNow').textContent=(cur+1)+'. '+slides[cur].dataset.title;
+ d.getElementById('ppNext').textContent=cur<N-1?'다음: '+(cur+2)+'. '+slides[cur+1].dataset.title:'마지막 슬라이드';
+ d.getElementById('ppCount').textContent=(cur+1)+' / '+N;popClock()}
+function popClock(){if(!popOK())return;popDoc.getElementById('ppClk').textContent=$('#clk').textContent;popDoc.getElementById('ppGo').textContent=clockOn?'멈춤':'시작'}
+const schedulePop=()=>{if(!popOK())return;clearTimeout(popT);popT=setTimeout(renderPop,40)};
+function closePop(msg){clearInterval(popIv);if(popMO)popMO.disconnect();popWin=popDoc=popMO=null;if(document.body.classList.contains('aud'))aud();if(msg)toast(msg)}
+function presenter(){if(POP)return;
+ if(document.body.classList.contains('pres')){tog('pres','#bPres');return}
+ if(popOK()){try{popWin.focus()}catch(e){}return}
+ let w=null,d=null;try{w=window.open('','ga-deck-presenter','popup=yes,width=1240,height=780');d=w&&w.document}catch(e){d=null}
+ if(!w||!d){try{w&&w.close()}catch(e){}tog('pres','#bPres');toast('새 창을 열 수 없어 이 창 오른쪽에 발표자 노트를 표시합니다');return}
+ const font=$('link[href*="fonts.googleapis.com/css2"]');
+ d.open();d.write('<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>발표자 노트</title>'+(font?'<link rel="stylesheet" href="'+font.href+'">':'')+'<style>'+$('#deckcss').textContent+POPCSS+'</style></head><body><div id="pp"><div id="ppL"><div id="ppCur"><div id="ppCurC"></div></div><div id="ppBar"><button data-a="prev">←</button><span id="ppCount"></span><button data-a="next">→</button><span id="ppHint">지금 슬라이드를 직접 눌러 퀴즈·장치를 조작하면 청중 화면도 같이 바뀝니다.</span></div></div><div id="ppR"><div class="clock"><span id="ppClk">00:00</span><button data-a="clk" id="ppGo">멈춤</button><button data-a="clkre">초기화</button></div><div><div class="lbl">지금</div><div id="ppNow"></div></div><div class="lbl">발표자 노트</div><div id="ppNotes"></div><div id="ppNext"></div><div id="nextPrev"><div id="nextCanvas"></div></div></div></div></body></html>');d.close();
+ popWin=w;popDoc=d;
+ /* 새 창의 지금 슬라이드를 누르면 같은 자리의 실제 요소를 이 창에서 누른다 */
+ d.getElementById('ppCur').addEventListener('click',e=>{e.preventDefault();const sec=d.querySelector('#ppCurC .slide');let t=e.target;const p=[];while(t&&t!==sec){const par=t.parentElement;if(!par)return;p.unshift([...par.children].indexOf(t));t=par}if(t!==sec)return;let el=slides[cur];for(const k of p){el=el&&el.children[k]}if(el)el.click();schedulePop()});
+ d.getElementById('ppBar').addEventListener('click',e=>{const a=e.target.closest('button')&&e.target.closest('button').dataset.a;if(a==='prev')go(cur-1);if(a==='next')go(cur+1)});
+ d.getElementById('ppR').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.a==='clk'){clockOn?clockStop():clockStart()}if(b.dataset.a==='clkre')$('#clkre').click();popClock()});
+ d.addEventListener('keydown',e=>onKey(e,true));
+ w.addEventListener('resize',schedulePop);
+ popMO=new MutationObserver(schedulePop);popMO.observe(canvas,{subtree:true,childList:true,attributes:true,characterData:true});
+ if(!clockOn)clockStart();
+ if(!document.body.classList.contains('aud'))aud();
+ try{if(!document.fullscreenElement)document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}
+ toast('발표자 노트를 새 창에 열었습니다. 이 창은 청중 화면입니다 (H: 툴바)');
+ setTimeout(renderPop,60);setTimeout(renderPop,600);
+ popIv=setInterval(()=>{if(!popWin||popWin.closed){closePop('발표자 노트 창이 닫혔습니다');return}popClock()},1000)}
+const openOv=id=>{const o=$(id);o.hidden=false;if(id==='#ovSync'){syncStat();return}if(id==='#ovList'){const box=$('#ovItems');box.innerHTML='';slides.forEach((s,i)=>{const b=document.createElement('button');b.className=(i===cur?'cur ':'')+(s.dataset.quiz?'q':'');const n=document.createElement('b');n.textContent=i+1;b.append(n,document.createTextNode(s.dataset.title));b.onclick=()=>{o.hidden=true;go(i)};box.appendChild(b)})}else renderSB()};
+$$('.ov').forEach(o=>{o.addEventListener('click',e=>{if(e.target===o||e.target.closest('[data-close]'))o.hidden=true})});
+$('#prev').onclick=()=>go(cur-1);$('#next').onclick=()=>go(cur+1);
+$('#bNotes').onclick=()=>tog('shownotes','#bNotes');$('#bPres').onclick=presenter;
+$('#bScore').onclick=()=>openOv('#ovScore');$('#bList').onclick=()=>openOv('#ovList');$('#openScore').onclick=()=>openOv('#ovScore');
+const full=()=>{try{if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}};
+$('#bFull').onclick=full;
+/* 마우스로 누른 버튼은 포커스를 풀어 스페이스·방향키가 슬라이드 이동에 쓰이게 */
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&e.detail>0)setTimeout(()=>b.blur(),0)});
+function onKey(e,fromPop){const t=e.target;if(t.isContentEditable||/INPUT|TEXTAREA|SELECT/.test(t.tagName))return;if(e.ctrlKey||e.metaKey||e.altKey)return;
+ const ovOpen=$$('.ov').find(o=>!o.hidden);if(e.key==='Escape'){if(ovOpen)ovOpen.hidden=true;return}if(ovOpen)return;
+ const k=e.key;if(fromPop&&/^[nNpPfF]$/.test(k))return;if(READER&&/^[pPsShH]$/.test(k))return;
+ if(['ArrowRight','PageDown',' '].includes(k)){e.preventDefault();go(cur+1)}
+ else if(['ArrowLeft','PageUp'].includes(k)){e.preventDefault();go(cur-1)}
+ else if(k==='Home')go(0);else if(k==='End')go(N-1);
+ else if(k==='n'||k==='N')tog('shownotes','#bNotes');
+ else if(k==='p'||k==='P')presenter();
+ else if(k==='s'||k==='S')openOv('#ovScore');
+ else if(k==='o'||k==='O')openOv('#ovList');
+ else if(k==='f'||k==='F')full();
+ else if(k==='h'||k==='H')aud();
+ else if(/^[a-dA-D]$/.test(k)){const q=slides[cur].querySelector('.quiz[data-q]');if(q){const o=q.querySelectorAll('.opt')[L.indexOf(k.toUpperCase())];if(o)o.click()}}
+}
+document.addEventListener('keydown',e=>onKey(e,false));
+/* 청중 화면: 툴바·노트·발표자 보기 숨기기 */
+let toastT=null;const toast=t=>{const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>el.hidden=true,2600)};
+function aud(){const on=document.body.classList.toggle('aud');setTimeout(fit,0);if(on)toast('청중 화면: H 키를 다시 누르면 툴바가 돌아옵니다')}
+$('#bAud').onclick=aud;
+/* 퀴즈를 '다시' 누르면 타이머도 처음부터 */
+document.addEventListener('click',e=>{if(READER||!e.target.closest('.rst'))return;const qz=slides[cur].querySelector('.quiz');if(qz&&!qz.dataset.revealed)startTimer(qz.querySelector('.tleft'))});$('#bSync').onclick=()=>openOv('#ovSync');
+
+/* 두 창 동기화 */
+const pathOf=el=>{const p=[];while(el&&el!==canvas){const par=el.parentElement;if(!par)return null;p.unshift([...par.children].indexOf(el));el=par}return el===canvas?p:null};
+const elOf=p=>{let el=canvas;for(const k of p){if(!el)return null;el=el.children[k]}return el||null};
+const applyRemote=fn=>{sync.remote=true;try{fn()}finally{sync.remote=false}};
+const isLinked=()=>Date.now()-sync.last<9000;
+function syncStat(){const linked=isLinked();$('#syncBadge').hidden=!linked;const st=$('#syncStat');if(!st)return;
+ if(!sync.ch){st.textContent='이 브라우저에서는 두 창 연결을 쓸 수 없습니다.';st.style.background='#FBEDEC';st.style.color='var(--bad)';return}
+ st.textContent=linked?'다른 창과 연결되어 있습니다.':'아직 연결된 창이 없습니다. 같은 링크를 새 창에서 열어 보세요.';st.style.background=linked?'#EAF5F0':'#F0F1F4';st.style.color=linked?'var(--good)':'var(--sub)'}
+canvas.addEventListener('click',e=>{if(sync.remote)return;const t=e.target;
+ if(t.closest('.award'))return; /* 점수는 score 메시지로 따로 맞춘다 */
+ if(t.tagName!=='INPUT'&&t.closest('label'))return; /* 라벨 클릭은 뒤따르는 input 클릭만 보낸다 */
+ const p=pathOf(t);if(!p)return;const m={t:'click',p};sync.log.push(m);post(m)},true);
+canvas.addEventListener('input',e=>{if(sync.remote||!e.target.isContentEditable)return;const p=pathOf(e.target);if(!p)return;const m={t:'text',p,v:e.target.textContent};sync.log=sync.log.filter(a=>!(a.t==='text'&&a.p.join()===p.join()));sync.log.push(m);post(m)});
+const replay=a=>{const el=elOf(a.p);if(!el)return;if(a.t==='text')el.textContent=a.v;else el.click()};
+if(sync.ch)sync.ch.onmessage=ev=>{const m=ev.data;if(!m||m.from===sync.id)return;const was=isLinked();sync.last=Date.now();if(!was)syncStat();
+ if(m.t==='go'){if(m.i!==cur)applyRemote(()=>go(m.i))}
+ else if(m.t==='click'||m.t==='text'){sync.log.push(m);applyRemote(()=>replay(m))}
+ else if(m.t==='score'){S=m.S;applyRemote(()=>{refreshAwards();renderSB();renderFinal()})}
+ else if(m.t==='hello'){post({t:'state',to:m.from,i:cur,log:sync.log,S})}
+ else if(m.t==='state'&&m.to===sync.id&&!sync.got){sync.got=true;if(sync.log.length)return;
+  applyRemote(()=>{m.log.forEach(a=>{const el=elOf(a.p);if(a.t==='click'&&el&&el.closest('.tbtn'))return;replay(a)});sync.log=m.log.slice();if(m.S){S=m.S;refreshAwards()}stopTimer();go(m.i)})}
+};
+setInterval(()=>{post({t:'ping'});syncStat()},3000);
+
+if(READER){const by=$('.byline');by.contentEditable='false';canvas.addEventListener('click',()=>setTimeout(()=>{$('#notes').textContent=noteOf(cur)},60));
+ $('#tools .hint').textContent='←/→ 또는 스페이스로 넘기기 · 퀴즈는 A~D 키로도 고를 수 있습니다';}
+if(POP){document.body.classList.add('pres','popup');document.title='발표자 노트 · '+document.title;clockStart()}
+new ResizeObserver(()=>renderNext()).observe($('#nextPrev'));
+fit();slides[0].classList.add('on');cur=0;go(fromHash());renderFinal();clockShow();
+sync.ready=true;post({t:'hello'});
+}
+</script>
